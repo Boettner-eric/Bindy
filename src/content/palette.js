@@ -82,7 +82,8 @@ export function openPalette({ items, onRun, onBind, onSplit, placeholder = "Run 
     if (item?.splittable) parts.push("Shift+Enter to split with this tab");
     if (item?.bindable) parts.push(item.binding ? "Tab to change its key" : "Tab to bind a key");
     parts.push("Esc to close");
-    footer.textContent = parts.join(" · ");
+    const text = parts.join(" · ");
+    if (footer.textContent !== text) footer.textContent = text;
   }
 
   function highlight(i) {

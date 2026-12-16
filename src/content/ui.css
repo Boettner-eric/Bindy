@@ -195,7 +195,6 @@
   width: 100vw !important;
   height: 100vh !important;
   background-color: var(--bindy-overlay) !important;
-  backdrop-filter: blur(2px) !important;
   z-index: 2147483646 !important;
 }
 
@@ -258,6 +257,7 @@
   margin: 8px 0;
   max-height: 55vh;
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .bindy-modal__list-item {
   padding: 6px 10px;
@@ -313,7 +313,7 @@
   padding: 10px !important;
   background-color: var(--bindy-bg) !important;
   color: var(--bindy-text) !important;
-  border: 2px solid var(--bindy-accent) !important;
+  border: 1px solid color-mix(in srgb, var(--bindy-text) 14%, transparent) !important;
   border-radius: 10px !important;
   box-shadow: var(--bindy-modal-shadow) !important;
   font-family: var(--bindy-font) !important;
@@ -333,12 +333,10 @@
   font-size: 14px !important;
   outline: none !important;
 }
-.bindy-palette__input:focus {
-  border-color: var(--bindy-accent) !important;
-}
 .bindy-palette__list {
   margin-top: 8px;
   overflow-y: auto;
+  overscroll-behavior: contain;
   min-height: 0;
 }
 .bindy-palette__row {
