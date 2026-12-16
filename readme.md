@@ -19,8 +19,15 @@ Bindy captures the dom path of a user selected element then when you press the h
 ## Installation
 
 1. clone this repo or download it via `Code` -> `Download Zip` (unzip it if you download it)
-2. go to `chrome://extensions` and enable Developer mode in the top right corner
-3. click `load unpacked` and select the bindy folder
+2. in the bindy folder run `npm install` then `npm run build` (needs Node 22 or newer). This creates a `dist` folder
+3. go to `chrome://extensions` and enable Developer mode in the top right corner
+4. click `load unpacked` and select the `dist` folder inside bindy
+
+## Development
+
+- `npm run watch` rebuilds `dist` whenever a file in `src` changes. Click reload on the extension in `chrome://extensions` to pick it up
+- `npm test` runs the unit tests and an end-to-end suite in a headless Chromium. If you don't have Playwright's Chromium, run `npx playwright install chromium` first or point `CHROMIUM` at a Chromium build
+- `src/core` holds code shared by the content scripts, the settings page and the service worker. `src/content` is the on-page UI and frame relay, `src/settings` the options page
 4. press `ctrl + f` to focus bindy and start binding new shortcuts!
 
 ## Default Keyboard Shortcuts

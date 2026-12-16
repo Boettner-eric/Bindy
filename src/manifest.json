@@ -9,22 +9,25 @@
   "content_scripts": [
     {
       "js": [
-        "scripts/storage.js",
-        "scripts/hotkey.js",
-        "scripts/selector.js",
-        "scripts/iframe.js",
-        "scripts/ui-styles.js",
-        "scripts/ui.js",
-        "scripts/bar.js",
-        "scripts/themes.js",
-        "scripts/modal.js",
-        "scripts/actions.js",
-        "scripts/page.js"
+        "frame.js"
       ],
-      "css": ["styles.css"],
-      "matches": ["<all_urls>"],
+      "css": [
+        "styles.css"
+      ],
+      "matches": [
+        "<all_urls>"
+      ],
       "run_at": "document_end",
       "all_frames": true
+    },
+    {
+      "js": [
+        "top.js"
+      ],
+      "matches": [
+        "<all_urls>"
+      ],
+      "run_at": "document_end"
     }
   ],
   "icons": {
@@ -36,11 +39,17 @@
     "512": "/icons/512x512.png"
   },
   "options_page": "settings.html",
-  "permissions": ["storage"],
+  "permissions": [
+    "storage"
+  ],
   "web_accessible_resources": [
     {
-      "resources": ["fonts/FiraCode-Regular.woff2"],
-      "matches": ["<all_urls>"]
+      "resources": [
+        "fonts/FiraCode-Regular.woff2"
+      ],
+      "matches": [
+        "<all_urls>"
+      ]
     }
   ]
 }

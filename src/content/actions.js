@@ -1,4 +1,12 @@
-function executeBinding(binding, ctx) {
+import { dispatchToIframe, sendToWorker } from "./frames.js";
+import { openListModal } from "./modal.js";
+import { activateElement, isVisible, safeQuery } from "./selector.js";
+import { deepActiveElement } from "./ui.js";
+import { formatHotkey, isModifierKey } from "../core/hotkey.js";
+import { updateBinding } from "../core/storage.js";
+import { LAYOUTS, setLayout, setTheme } from "../core/themes.js";
+
+export function executeBinding(binding, ctx) {
   const type = binding.type || "click";
   switch (type) {
     case "toggle":
@@ -107,7 +115,7 @@ function executeBinding(binding, ctx) {
   return false;
 }
 
-function openSettingsPicker() {
+export function openSettingsPicker() {
   openListModal("Settings", ["Theme", "Layout", "Open settings page"], (i) => {
     if (i === 0) openThemePicker();
     else if (i === 1) openLayoutPicker();
@@ -116,53 +124,28 @@ function openSettingsPicker() {
   });
 }
 
-function openThemePicker() {
+export function openThemePicker() {
   const allNames = [...THEMES.map((t) => t.name), "Arc"];
   openListModal("Choose theme", allNames, (i) => {
     setTheme(allNames[i]);
   });
 }
 
-function openLayoutPicker() {
+export function openLayoutPicker() {
   const labels = ["Bottom bar", "Sidebar"];
   openListModal("Choose layout", labels, (i) => {
     setLayout(LAYOUTS[i]);
   });
 }
 
-function findMatchingBinding(bindings, e) {
+export function findMatchingBinding(bindings, e) {
   if (isModifierKey(e.key)) return null;
   const pressed = formatHotkey(e);
   return bindings.find((b) => b.hotkey === pressed) || null;
 }
 
-function isVisible(el) {
-  if (!el) return false;
-  if (el.offsetParent === null && getComputedStyle(el).position !== "fixed")
-    return false;
-  const rect = el.getBoundingClientRect();
-  return rect.width > 0 && rect.height > 0;
-}
-
-function safeQuery(selector) {
-  return shadowQuery(selector, document);
-}
-
-// Resolve a selector that may cross shadow roots via " >>> " segments.
-function shadowQuery(selector, root) {
-  try {
-    const sep = selector.indexOf(" >>> ");
-    if (sep === -1) return root.querySelector(selector);
-    const host = root.querySelector(selector.slice(0, sep));
-    if (!host || !host.shadowRoot) return null;
-    return shadowQuery(selector.slice(sep + 5), host.shadowRoot);
-  } catch (_) {
-    return null;
-  }
-}
-
 // Parse a hotkey string like "ctrl+shift+k" back into component parts
-function parseHotkey(hotkeyStr) {
+export function parseHotkey(hotkeyStr) {
   const parts = hotkeyStr.split("+");
   const key = parts[parts.length - 1];
   return {

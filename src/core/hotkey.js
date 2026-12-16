@@ -1,6 +1,6 @@
-const MODIFIER_KEYS = ["Control", "Meta", "Alt", "Shift"];
+export const MODIFIER_KEYS = ["Control", "Meta", "Alt", "Shift"];
 
-function formatHotkey(e) {
+export function formatHotkey(e) {
   const parts = [];
   if (e.ctrlKey) parts.push("ctrl");
   if (e.metaKey) parts.push("meta");
@@ -10,10 +10,10 @@ function formatHotkey(e) {
   return parts.join("+");
 }
 
-function isModifierKey(key) {
+export function isModifierKey(key) {
   return MODIFIER_KEYS.includes(key);
 }
 
-function isPlainEscape(e) {
+export function isPlainEscape(e) {
   return e.key === "Escape" && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey;
 }

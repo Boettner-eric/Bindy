@@ -1,5 +1,17 @@
 // @font-face rules don't work inside shadow roots, so the font is declared on
 // the page. Only the top frame shows UI, so only it needs the font.
+import { executeBinding, findMatchingBinding } from "./actions.js";
+import { createBar, createDirections, createFocusTrap, hideDirections, renderBar, setBarActive, setBarHidden, showDirections } from "./bar.js";
+import { broadcastHotkeys, findFrameElement, handleHelloAck, notifyIframesBindingMode, onWorkerMessage } from "./frames.js";
+import { activeModal, closeHotkeyModal, openEditModal, openElementModal, openTypePickerModal } from "./modal.js";
+import { activateElement, eventTarget, findInteractiveAncestor, getSelector, isTypingTarget, isVisible, safeQuery, shadowQuery } from "./selector.js";
+import { applyLayout, applyTheme } from "./theme.js";
+import { deepActiveElement, isFromBindyUi, mountUi, uiAccentColor } from "./ui.js";
+import { DEFAULT_BINDINGS, splitBindings } from "../core/defaults.js";
+import { isPlainEscape } from "../core/hotkey.js";
+import { addBinding, getBarHidden, getBindings, onBarHiddenChange, onBindingsChange, toggleBarHidden } from "../core/storage.js";
+import { getLayout, getTheme, onLayoutChange, onThemeChange } from "../core/themes.js";
+
 function injectFontFace() {
   const fontStyle = document.createElement("style");
   fontStyle.textContent = `@font-face {
@@ -9,62 +21,6 @@ function injectFontFace() {
   font-style: normal;
 }`;
   (document.head || document.documentElement).appendChild(fontStyle);
-}
-
-const DEFAULT_BINDINGS = [
-  {
-    hotkey: "ctrl+b",
-    type: "toggleBindingMode",
-    name: "bind",
-    builtin: true,
-    mode: "pinned",
-  },
-  {
-    hotkey: "ctrl+e",
-    type: "editBinding",
-    name: "edit",
-    builtin: true,
-    mode: "pinned",
-  },
-  {
-    hotkey: "ctrl+f",
-    type: "focusBar",
-    name: "focus bar",
-    builtin: true,
-    mode: "pinned",
-  },
-  {
-    hotkey: "ctrl+h",
-    type: "toggleBarHidden",
-    name: "hide bar",
-    builtin: true,
-    mode: "pinned",
-  },
-  {
-    hotkey: "ctrl+s",
-    type: "openSettings",
-    name: "settings",
-    builtin: true,
-    mode: "pinned",
-  },
-];
-
-function splitBindings(allBindings) {
-  const overrides = {};
-  const userBindings = [];
-  for (const b of allBindings) {
-    if (b.builtin) {
-      overrides[b.type] = b;
-    } else {
-      userBindings.push(b);
-    }
-  }
-  const defaults = DEFAULT_BINDINGS.map((b) => {
-    const o = overrides[b.type];
-    if (!o) return b;
-    return { ...b, ...o, hotkey: o.hotkey || b.hotkey };
-  });
-  return { defaults, userBindings };
 }
 
 function initTopFrame() {
@@ -444,12 +400,4 @@ function initTopFrame() {
   });
 }
 
-function init() {
-  if (window.top !== window) {
-    initChildFrame();
-  } else {
-    initTopFrame();
-  }
-}
-
-init();
+initTopFrame();

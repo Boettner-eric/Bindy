@@ -1,7 +1,7 @@
 // End-to-end checks for Bindy, driven over the Chrome DevTools Protocol with
 // Node's built-in WebSocket: no dependencies.
 //
-//   node tests/e2e.mjs [extension dir]
+//   npm run build && node tests/e2e.mjs [extension dir, default dist/]
 //
 // Needs a Chromium that still accepts --load-extension (branded Chrome no
 // longer does). Set CHROMIUM to its executable, or install Playwright's build
@@ -14,7 +14,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
 
-const EXT = fs.realpathSync(process.argv[2] || path.join(import.meta.dirname, ".."));
+const EXT = fs.realpathSync(process.argv[2] || path.join(import.meta.dirname, "../dist"));
 const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "bindy-e2e-"));
 
 function findChromium() {
@@ -245,10 +245,26 @@ try {
     }
     await shot(csp, "csp.png");
     check("bar is styled on a page whose CSP forbids inline styles", position === "fixed", `bar position: ${position}`);
+
+    // The options page renders the seeded scopes and their bindings.
+    const opts = await open(`chrome-extension://${EXT_ID}/settings.html`);
+    await sleep(400);
+    const view = await evaluate(opts, `(async () => {
+      const scopes = [...document.querySelectorAll('#scope-list > *')].map(e => e.textContent.trim());
+      document.querySelector('#scope-list > *:last-child')?.click();
+      await new Promise(r => setTimeout(r, 200));
+      return { scopes, text: document.querySelector('.content')?.textContent || '' };
+    })()`);
+    await shot(opts, "settings.png");
+    check("settings page lists scopes and bindings", view.scopes.length >= 2 && /kid|top|child/.test(view.text), JSON.stringify(view.scopes));
   }
 } catch (err) {
   check("harness ran to completion", false, err.stack);
 } finally {
+  const errors = events.filter((e) => e.method === "Runtime.exceptionThrown")
+    .map((e) => e.params.exceptionDetails.exception?.description?.split("\n")[0] || e.params.exceptionDetails.text);
+  check("no uncaught errors in any page or extension script", errors.length === 0, errors.join(" | "));
+
   chrome.kill();
   childSrv.close(); topSrv.close(); cspSrv.close();
   ws.close();

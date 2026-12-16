@@ -1,8 +1,14 @@
-let activeModal = null;
-let activeCancel = null;
-let preFocusEl = null;
+import { dispatchToIframe } from "./frames.js";
+import { getSelector } from "./selector.js";
+import { deepActiveElement, mountUi } from "./ui.js";
+import { formatHotkey, isModifierKey, isPlainEscape } from "../core/hotkey.js";
+import { removeBinding, resetDefaultOverride, saveDefaultOverride, updateBinding } from "../core/storage.js";
 
-const BINDING_TYPES = [
+export let activeModal = null;
+export let activeCancel = null;
+export let preFocusEl = null;
+
+export const BINDING_TYPES = [
   { type: "click", label: "Click element", needsElement: true },
   { type: "toggle", label: "Toggle element", needsElement: true },
   { type: "autoClick", label: "Auto click", needsElement: true },
@@ -11,7 +17,7 @@ const BINDING_TYPES = [
   { type: "action", label: "Built-in action", needsElement: false },
 ];
 
-const BUILTIN_ACTIONS = [
+export const BUILTIN_ACTIONS = [
   { type: "toggleBindingMode", label: "bind" },
   { type: "scroll", dy: 300, label: "scroll down" },
   { type: "scroll", dy: -300, label: "scroll up" },
@@ -24,31 +30,31 @@ const BUILTIN_ACTIONS = [
   { type: "openSettings", label: "settings" },
 ];
 
-const SCOPE_OPTIONS = [
+export const SCOPE_OPTIONS = [
   { label: "This page", value: "page" },
   { label: "This site", value: "site" },
   { label: "All pages", value: "all" },
   { label: "Custom path", value: "custom" },
 ];
 
-const MODE_OPTIONS = [
+export const MODE_OPTIONS = [
   { label: "Pinned (always visible, always active)", value: "pinned" },
   { label: "Background (hidden, always active)", value: "background" },
   { label: "Focused (hidden, active only on focus)", value: "focused" },
 ];
 
-function makeHint(text) {
+export function makeHint(text) {
   const hint = document.createElement("div");
   hint.className = "bindy-modal__hint";
   hint.textContent = text;
   return hint;
 }
 
-function closeHotkeyModal() {
+export function closeHotkeyModal() {
   if (activeCancel) activeCancel();
 }
 
-function openTypePickerModal() {
+export function openTypePickerModal() {
   if (activeCancel) activeCancel();
 
   return new Promise((resolve) => {
@@ -100,7 +106,7 @@ function openTypePickerModal() {
 // targetEl may be a live DOM Element or a descriptor { selector, iframeSelector }
 // onNeedsAlt(onAltElement) is called when the user chooses to add an alternate element;
 // the caller sets up awaitingClick and later calls onAltElement(el) to continue the flow
-function openElementModal(targetEl, bindingType, pageUrl, { onNeedsAlt } = {}) {
+export function openElementModal(targetEl, bindingType, pageUrl, { onNeedsAlt } = {}) {
   if (activeCancel) activeCancel();
 
   const isDescriptor = !(targetEl instanceof Element);
@@ -193,7 +199,7 @@ function openElementModal(targetEl, bindingType, pageUrl, { onNeedsAlt } = {}) {
 
 // --- Non-element flows (emulate, hint, action) ---
 
-function startNonElementFlow(modal, title, type, finish) {
+export function startNonElementFlow(modal, title, type, finish) {
   modal.textContent = "";
   modal.appendChild(title);
 
@@ -206,7 +212,7 @@ function startNonElementFlow(modal, title, type, finish) {
   }
 }
 
-function showEmulateFlow(modal, title, finish) {
+export function showEmulateFlow(modal, title, finish) {
   title.textContent = "Emulate key";
   const state = {};
 
@@ -246,7 +252,7 @@ function showEmulateFlow(modal, title, finish) {
   showNameStep(modal, onName, cancel);
 }
 
-function showHintFlow(modal, title, finish) {
+export function showHintFlow(modal, title, finish) {
   title.textContent = "Hint";
   const state = {};
 
@@ -282,7 +288,7 @@ function showHintFlow(modal, title, finish) {
   showNameStep(modal, onName, cancel);
 }
 
-function showActionFlow(modal, title, finish) {
+export function showActionFlow(modal, title, finish) {
   title.textContent = "Pick an action";
 
   const state = {};
@@ -334,7 +340,7 @@ function showActionFlow(modal, title, finish) {
 
 // --- Edit/Remove flow ---
 
-const EDIT_ACTIONS = [
+export const EDIT_ACTIONS = [
   { label: "Edit name", value: "editName" },
   { label: "Edit hotkey", value: "editHotkey" },
   { label: "Edit type", value: "editType" },
@@ -343,7 +349,7 @@ const EDIT_ACTIONS = [
   { label: "Delete", value: "delete" },
 ];
 
-function sortEditItems(items) {
+export function sortEditItems(items) {
   const modeRank = { pinned: 0, focused: 1, background: 2 };
   const hasMod = (h) => /^(ctrl|cmd|meta)\+/.test(h);
   return [...items].sort((a, b) => {
@@ -356,7 +362,7 @@ function sortEditItems(items) {
   });
 }
 
-function openEditModal(pageBindings, defaults, originalDefaults) {
+export function openEditModal(pageBindings, defaults, originalDefaults) {
   if (activeCancel) activeCancel();
 
   defaults = defaults || [];
@@ -444,7 +450,7 @@ function openEditModal(pageBindings, defaults, originalDefaults) {
   });
 }
 
-function showEditActions(modal, title, binding, finish) {
+export function showEditActions(modal, title, binding, finish) {
   clearModalContent(modal);
   title = modal.querySelector(".bindy-modal__title");
   if (title) title.textContent = `[${binding.hotkey}] ${binding.name}`;
@@ -581,7 +587,7 @@ function showEditActions(modal, title, binding, finish) {
   modal.appendChild(makeHint("j/k to move · Enter to select · Esc to cancel"));
 }
 
-function showDefaultEditActions(
+export function showDefaultEditActions(
   modal,
   title,
   binding,
@@ -658,11 +664,11 @@ function showDefaultEditActions(
 
 // --- Scope & Mode steps ---
 
-function currentPageUrl() {
+export function currentPageUrl() {
   return `${window.location.host}${window.location.pathname}`;
 }
 
-function showScopeStep(modal, pageUrl, onScope, onCancel) {
+export function showScopeStep(modal, pageUrl, onScope, onCancel) {
   clearModalContent(modal);
   const title = modal.querySelector(".bindy-modal__title");
   if (title) title.textContent = "Where should this work?";
@@ -698,7 +704,7 @@ function showScopeStep(modal, pageUrl, onScope, onCancel) {
   modal.appendChild(makeHint("j/k to move · Enter to select · Esc to cancel"));
 }
 
-function showCustomScopeInput(modal, onScope, onCancel) {
+export function showCustomScopeInput(modal, onScope, onCancel) {
   clearModalContent(modal);
   const title = modal.querySelector(".bindy-modal__title");
   if (title) title.textContent = "Enter path prefix";
@@ -733,7 +739,7 @@ function showCustomScopeInput(modal, onScope, onCancel) {
   input.addEventListener("keydown", handleKeydown);
 }
 
-function showModeStep(modal, onMode, onCancel) {
+export function showModeStep(modal, onMode, onCancel) {
   clearModalContent(modal);
   const title = modal.querySelector(".bindy-modal__title");
   if (title) title.textContent = "Mode";
@@ -748,7 +754,7 @@ function showModeStep(modal, onMode, onCancel) {
   modal.appendChild(makeHint("j/k to move · Enter to select · Esc to cancel"));
 }
 
-function openListModal(titleText, labels, onSelect) {
+export function openListModal(titleText, labels, onSelect) {
   if (activeCancel) activeCancel();
 
   return new Promise((resolve) => {
@@ -785,9 +791,9 @@ function openListModal(titleText, labels, onSelect) {
 
 // --- Shared step helpers ---
 
-let activeOverlay = null;
+export let activeOverlay = null;
 
-function createModal() {
+export function createModal() {
   const overlay = document.createElement("div");
   overlay.className = "bindy-overlay";
   overlay.tabIndex = -1;
@@ -805,7 +811,7 @@ function createModal() {
   return modal;
 }
 
-function teardownModal(modal) {
+export function teardownModal(modal) {
   if (activeModal === modal) {
     modal.remove();
     activeModal = null;
@@ -822,13 +828,13 @@ function teardownModal(modal) {
   }
 }
 
-function clearModalContent(modal) {
+export function clearModalContent(modal) {
   const title = modal.querySelector(".bindy-modal__title");
   modal.textContent = "";
   if (title) modal.appendChild(title);
 }
 
-function showListPicker(modal, labels, onSelect, onCancel) {
+export function showListPicker(modal, labels, onSelect, onCancel) {
   const list = document.createElement("div");
   list.className = "bindy-modal__list";
 
@@ -896,7 +902,7 @@ function showListPicker(modal, labels, onSelect, onCancel) {
   document.addEventListener("keydown", handleKeydown, true);
 }
 
-function showNameStep(modal, onName, onCancel) {
+export function showNameStep(modal, onName, onCancel) {
   function ensureTitle() {
     const existing = modal.querySelector(".bindy-modal__title");
     if (existing) return existing;
@@ -941,7 +947,7 @@ function showNameStep(modal, onName, onCancel) {
   nameInput.addEventListener("keydown", handleKeydown);
 }
 
-function showKeyCaptureStep(modal, titleText, hintText, onKey, onCancel) {
+export function showKeyCaptureStep(modal, titleText, hintText, onKey, onCancel) {
   const title = modal.querySelector(".bindy-modal__title");
   if (title) title.textContent = titleText;
 
@@ -973,7 +979,7 @@ function showKeyCaptureStep(modal, titleText, hintText, onKey, onCancel) {
   document.addEventListener("keydown", handleKeydown, true);
 }
 
-function showHotkeyStep(modal, label, onHotkey, onCancel) {
+export function showHotkeyStep(modal, label, onHotkey, onCancel) {
   showKeyCaptureStep(
     modal,
     label,
@@ -983,7 +989,7 @@ function showHotkeyStep(modal, label, onHotkey, onCancel) {
   );
 }
 
-function showEmulateKeyStep(modal, name, onKey, onCancel) {
+export function showEmulateKeyStep(modal, name, onKey, onCancel) {
   showKeyCaptureStep(
     modal,
     `Key to emulate for "${name}"`,

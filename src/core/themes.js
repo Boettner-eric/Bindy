@@ -1,4 +1,4 @@
-const THEMES = [
+export const THEMES = [
   {
     name: "Skeletor",
     bg: "#2b2836",
@@ -61,39 +61,14 @@ const THEMES = [
   },
 ];
 
-const LAYOUTS = ["bar", "sidebar"];
+export const LAYOUTS = ["bar", "sidebar"];
 
-function applyTheme(theme, root) {
-  // Applied inside Bindy's shadow root, never to the page's <html>.
-  const el = root || getUiContainer();
-  if (theme.name === "Arc") {
-    el.classList.add("bindy-theme-arc");
-    // Clear any inline overrides from previous static themes
-    for (const prop of ["--bindy-bg", "--bindy-bg-deep", "--bindy-text", "--bindy-muted", "--bindy-accent", "--bindy-accent-glow", "--bindy-highlight"]) {
-      el.style.removeProperty(prop);
-    }
-  } else {
-    el.classList.remove("bindy-theme-arc");
-    el.style.setProperty("--bindy-bg", theme.bg);
-    el.style.setProperty("--bindy-bg-deep", theme.bgDeep);
-    el.style.setProperty("--bindy-text", theme.text);
-    el.style.setProperty("--bindy-muted", theme.muted);
-    el.style.setProperty("--bindy-accent", theme.accent);
-    el.style.setProperty("--bindy-accent-glow", theme.accentGlow);
-    el.style.setProperty("--bindy-highlight", theme.highlight);
-  }
-}
-
-function applyLayout(bar, layout) {
-  bar.classList.toggle("bindy-bar--sidebar", layout === "sidebar");
-}
-
-function resolveTheme(name) {
+export function resolveTheme(name) {
   if (name === "Arc") return { name: "Arc" };
   return THEMES.find((t) => t.name === name) || THEMES[0];
 }
 
-function getTheme() {
+export function getTheme() {
   return new Promise((resolve) => {
     chrome.storage.local.get({ theme: "Skeletor" }, ({ theme }) => {
       resolve(resolveTheme(theme));
@@ -101,11 +76,11 @@ function getTheme() {
   });
 }
 
-function setTheme(name) {
+export function setTheme(name) {
   chrome.storage.local.set({ theme: name });
 }
 
-function getLayout() {
+export function getLayout() {
   return new Promise((resolve) => {
     chrome.storage.local.get({ layout: "sidebar" }, ({ layout }) => {
       resolve(layout);
@@ -113,18 +88,18 @@ function getLayout() {
   });
 }
 
-function setLayout(layout) {
+export function setLayout(layout) {
   chrome.storage.local.set({ layout });
 }
 
-function onThemeChange(cb) {
+export function onThemeChange(cb) {
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local" || !changes.theme) return;
     cb(resolveTheme(changes.theme.newValue));
   });
 }
 
-function onLayoutChange(cb) {
+export function onLayoutChange(cb) {
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local" || !changes.layout) return;
     cb(changes.layout.newValue);

@@ -6,7 +6,10 @@
 // learn which <iframe> element belongs to which frameId. It grants nothing, so
 // a forged or intercepted hello does no harm: unknown tokens are ignored.
 
-function sendToWorker(msg) {
+import { activateElement, eventTarget, findInteractiveAncestor, getSelector, isTypingTarget, isVisible, safeQuery } from "./selector.js";
+import { formatHotkey, isModifierKey } from "../core/hotkey.js";
+
+export function sendToWorker(msg) {
   try {
     return chrome.runtime.sendMessage(msg).catch(() => null);
   } catch (_) {
@@ -17,7 +20,7 @@ function sendToWorker(msg) {
 
 // Handle messages relayed by our own service worker, and nothing else.
 // A handler's return value, if any, is sent back as the response.
-function onWorkerMessage(handlers) {
+export function onWorkerMessage(handlers) {
   chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (sender.id !== chrome.runtime.id || sender.tab) return;
     const handler =
@@ -30,14 +33,14 @@ function onWorkerMessage(handlers) {
   });
 }
 
-function randomToken() {
+export function randomToken() {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   return [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 // --- Child frames ---
 
-function initChildFrame() {
+export function initChildFrame() {
   // Only direct children of the top frame can be bound to; the top frame
   // stores them by their <iframe> selector.
   const isDirectChild = window.parent === window.top;
@@ -120,13 +123,13 @@ function initChildFrame() {
 
 // --- Top frame ---
 
-const frameIds = new WeakMap(); // <iframe> element -> frameId
-const pendingHellos = new Map(); // token -> { frame, resolve }
+export const frameIds = new WeakMap(); // <iframe> element -> frameId
+export const pendingHellos = new Map(); // token -> { frame, resolve }
 
 // Learn the frameId of an <iframe> element: post it a token, and wait for its
 // content script to send the token back through the service worker, which
 // stamps the reply with the sender's real frameId.
-function identifyFrame(frame) {
+export function identifyFrame(frame) {
   if (frameIds.has(frame)) return Promise.resolve(frameIds.get(frame));
   if (!frame.contentWindow) return Promise.resolve(null);
   return new Promise((resolve) => {
@@ -139,7 +142,7 @@ function identifyFrame(frame) {
   });
 }
 
-function handleHelloAck({ token, frameId }) {
+export function handleHelloAck({ token, frameId }) {
   const pending = pendingHellos.get(token);
   if (!pending || !Number.isInteger(frameId)) return;
   pendingHellos.delete(token);
@@ -147,14 +150,14 @@ function handleHelloAck({ token, frameId }) {
   pending.resolve(frameId);
 }
 
-async function findFrameElement(frameId) {
+export async function findFrameElement(frameId) {
   const frames = [...document.querySelectorAll("iframe, frame")];
   const ids = await Promise.all(frames.map(identifyFrame));
   const i = ids.indexOf(frameId);
   return i === -1 ? null : frames[i];
 }
 
-function notifyIframesBindingMode(entering) {
+export function notifyIframesBindingMode(entering) {
   sendToWorker({ type: "bindy-bind-mode", on: entering });
   if (entering) {
     // Learn frame ids up front so a pick can be matched to its <iframe>.
@@ -164,13 +167,13 @@ function notifyIframesBindingMode(entering) {
   }
 }
 
-function broadcastHotkeys(keys) {
+export function broadcastHotkeys(keys) {
   sendToWorker({ type: "bindy-keys", keys });
 }
 
 // Send a binding dispatch into a specific iframe. Returns whether the iframe
 // exists; the dispatch itself completes asynchronously.
-function dispatchToIframe(iframeSelector, selector, selectorAlt) {
+export function dispatchToIframe(iframeSelector, selector, selectorAlt) {
   const frame = safeQuery(iframeSelector);
   if (!frame?.contentWindow) return false;
   identifyFrame(frame).then((frameId) => {

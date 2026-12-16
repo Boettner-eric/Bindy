@@ -1,11 +1,8 @@
-const THEMES_DATA = [
-  { name: "Skeletor", bg: "#2b2836", bgDeep: "#1e1c26", text: "#dce7fd", muted: "#655e7f", accent: "#bd93f9", accentGlow: "rgba(189,147,249,0.4)", highlight: "#3b3750" },
-  { name: "Dracula", bg: "#282a36", bgDeep: "#1e1f29", text: "#f8f8f2", muted: "#6272a4", accent: "#50fa7b", accentGlow: "rgba(80,250,123,0.4)", highlight: "#44475a" },
-  { name: "Nord", bg: "#2e3440", bgDeep: "#242933", text: "#eceff4", muted: "#4c566a", accent: "#88c0d0", accentGlow: "rgba(136,192,208,0.4)", highlight: "#3b4252" },
-  { name: "Monokai", bg: "#272822", bgDeep: "#1e1f1c", text: "#f8f8f2", muted: "#75715e", accent: "#f92672", accentGlow: "rgba(249,38,114,0.4)", highlight: "#3e3d32" },
-  { name: "Solarized", bg: "#002b36", bgDeep: "#001f27", text: "#93a1a1", muted: "#586e75", accent: "#b58900", accentGlow: "rgba(181,137,0,0.4)", highlight: "#073642" },
-  { name: "Rosé Pine", bg: "#191724", bgDeep: "#13111e", text: "#e0def4", muted: "#6e6a86", accent: "#ebbcba", accentGlow: "rgba(235,188,186,0.4)", highlight: "#26233a" },
-];
+// The options page: browse, edit and delete bindings by scope.
+import { DEFAULT_BINDINGS } from "../core/defaults.js";
+import { formatHotkey, isModifierKey } from "../core/hotkey.js";
+import { removeBinding, resetDefaultOverride, saveDefaultOverride, storageGet, storageSet } from "../core/storage.js";
+import { THEMES, resolveTheme } from "../core/themes.js";
 
 const BINDING_TYPES = ["click", "autoClick", "emulate", "hint", "scroll", "blur", "toggleBindingMode", "toggleBarHidden", "editBinding", "focusBar", "changeTheme", "changeLayout", "openSettings"];
 
@@ -31,22 +28,10 @@ const MODE_OPTIONS = ["pinned", "background", "focused"];
 
 const BUILTIN_SCOPE = "__builtin__";
 
-const DEFAULT_BINDINGS = [
-  { hotkey: "ctrl+b", type: "toggleBindingMode", name: "bind", builtin: true, mode: "pinned" },
-  { hotkey: "ctrl+e", type: "editBinding", name: "edit", builtin: true, mode: "pinned" },
-  { hotkey: "ctrl+f", type: "focusBar", name: "focus bar", builtin: true, mode: "pinned" },
-  { hotkey: "ctrl+h", type: "toggleBarHidden", name: "hide bar", builtin: true, mode: "pinned" },
-  { hotkey: "ctrl+s", type: "openSettings", name: "settings", builtin: true, mode: "pinned" },
-];
-
-function resolveTheme(name) {
-  return THEMES_DATA.find(t => t.name === name) || null;
-}
-
 function applyTheme(name) {
   const theme = resolveTheme(name);
   const el = document.documentElement;
-  if (!theme) {
+  if (theme.name === "Arc") {
     el.classList.add("bindy-theme-arc");
     for (const p of ["--bg","--bg-deep","--text","--muted","--accent","--accent-glow","--highlight"]) {
       el.style.removeProperty(p);
@@ -61,28 +46,6 @@ function applyTheme(name) {
   el.style.setProperty("--accent", theme.accent);
   el.style.setProperty("--accent-glow", theme.accentGlow);
   el.style.setProperty("--highlight", theme.highlight);
-}
-
-function storageGet(defaults) {
-  return new Promise(resolve => chrome.storage.local.get(defaults, resolve));
-}
-
-function storageSet(data) {
-  return new Promise(resolve => chrome.storage.local.set(data, resolve));
-}
-
-function formatHotkeyEvent(e) {
-  const parts = [];
-  if (e.ctrlKey) parts.push("ctrl");
-  if (e.altKey) parts.push("alt");
-  if (e.shiftKey) parts.push("shift");
-  if (e.metaKey) parts.push("meta");
-  parts.push(e.key.toLowerCase());
-  return parts.join("+");
-}
-
-function isModifier(key) {
-  return ["control","alt","shift","meta"].includes(key.toLowerCase());
 }
 
 // --- State ---
@@ -303,7 +266,7 @@ function renderBindings() {
       delBtn.title = "Delete";
       delBtn.addEventListener("click", async (e) => {
         e.stopPropagation();
-        await deleteBinding(scope, b.hotkey);
+        await removeBinding(scope, b.hotkey);
         if (state.editingBinding?.hotkey === b.hotkey) closeEditPanel();
       });
       delTd.appendChild(delBtn);
@@ -362,7 +325,7 @@ function openEditPanel(binding, scope) {
       function onKey(e) {
         e.preventDefault();
         e.stopPropagation();
-        if (isModifier(e.key)) return;
+        if (isModifierKey(e.key)) return;
         if (e.key === "Escape") {
           capture.textContent = currentHotkey;
           capture.classList.remove("hotkey-capture--capturing");
@@ -370,7 +333,7 @@ function openEditPanel(binding, scope) {
           document.removeEventListener("keydown", onKey, true);
           return;
         }
-        const hotkey = formatHotkeyEvent(e);
+        const hotkey = formatHotkey(e);
         document.removeEventListener("keydown", onKey, true);
         capture.classList.remove("hotkey-capture--capturing");
         capturing = false;
@@ -457,7 +420,7 @@ function openEditPanel(binding, scope) {
     delBtn.className = "btn btn--danger";
     delBtn.textContent = "Delete binding";
     delBtn.addEventListener("click", async () => {
-      await deleteBinding(scope, binding.hotkey);
+      await removeBinding(scope, binding.hotkey);
       closeEditPanel();
     });
     actions.appendChild(delBtn);
@@ -510,33 +473,6 @@ async function moveBinding(oldScope, hotkey, newScope) {
   const newList = bindings[newScope] || [];
   newList.push({ ...b, scope: newScope });
   bindings[newScope] = newList;
-  await storageSet({ bindings });
-}
-
-async function deleteBinding(scope, hotkey) {
-  const { bindings } = await storageGet({ bindings: {} });
-  bindings[scope] = (bindings[scope] || []).filter(b => b.hotkey !== hotkey);
-  if (!bindings[scope].length) delete bindings[scope];
-  await storageSet({ bindings });
-}
-
-async function saveDefaultOverride(type, patch) {
-  const { bindings } = await storageGet({ bindings: {} });
-  const list = bindings["/"] || [];
-  const existing = list.find(b => b.builtin && b.type === type);
-  if (existing) {
-    Object.assign(existing, patch);
-  } else {
-    list.push({ type, builtin: true, ...patch });
-  }
-  bindings["/"] = list;
-  await storageSet({ bindings });
-}
-
-async function resetDefaultOverride(type) {
-  const { bindings } = await storageGet({ bindings: {} });
-  bindings["/"] = (bindings["/"] || []).filter(b => !(b.builtin && b.type === type));
-  if (!bindings["/"].length) delete bindings["/"];
   await storageSet({ bindings });
 }
 

@@ -1,4 +1,4 @@
-const STABLE_ATTRS = [
+export const STABLE_ATTRS = [
   "data-testid",
   "data-test",
   "name",
@@ -6,7 +6,7 @@ const STABLE_ATTRS = [
   "aria-label",
 ];
 
-const INTERACTIVE_TAGS = new Set([
+export const INTERACTIVE_TAGS = new Set([
   "A",
   "BUTTON",
   "INPUT",
@@ -16,7 +16,7 @@ const INTERACTIVE_TAGS = new Set([
   "LABEL",
 ]);
 
-const INTERACTIVE_ROLES = new Set([
+export const INTERACTIVE_ROLES = new Set([
   "button",
   "link",
   "checkbox",
@@ -27,7 +27,7 @@ const INTERACTIVE_ROLES = new Set([
   "option",
 ]);
 
-function uniqueAttrSelector(el, root = document) {
+export function uniqueAttrSelector(el, root = document) {
   for (const attr of STABLE_ATTRS) {
     const val = el.getAttribute(attr);
     if (!val) continue;
@@ -37,7 +37,7 @@ function uniqueAttrSelector(el, root = document) {
   return null;
 }
 
-function localSelector(el, root = document) {
+export function localSelector(el, root = document) {
   if (el.id) return `#${CSS.escape(el.id)}`;
   const attrSel = uniqueAttrSelector(el, root);
   if (attrSel) return attrSel;
@@ -55,7 +55,7 @@ function localSelector(el, root = document) {
 }
 
 // Build a selector for el within a ShadowRoot boundary.
-function getSelectorInRoot(el, root) {
+export function getSelectorInRoot(el, root) {
   if (el.id) return `#${CSS.escape(el.id)}`;
   const attrSel = uniqueAttrSelector(el, root);
   if (attrSel) return attrSel;
@@ -73,7 +73,7 @@ function getSelectorInRoot(el, root) {
   return parts.join(" > ");
 }
 
-function getSelector(el) {
+export function getSelector(el) {
   // Shadow DOM: encode as "host-selector >>> inner-selector" (may be nested).
   const root = el.getRootNode();
   if (root instanceof ShadowRoot) {
@@ -108,7 +108,7 @@ function getSelector(el) {
   return parts.join(" > ");
 }
 
-function isInteractive(el) {
+export function isInteractive(el) {
   if (!el || el.nodeType !== 1) return false;
   if (INTERACTIVE_TAGS.has(el.tagName)) return true;
   const role = el.getAttribute("role");
@@ -118,7 +118,7 @@ function isInteractive(el) {
   return false;
 }
 
-function findInteractiveAncestor(el) {
+export function findInteractiveAncestor(el) {
   let node = el;
   while (node && node !== document.body) {
     if (isInteractive(node)) return node;
@@ -135,18 +135,18 @@ function findInteractiveAncestor(el) {
 
 // The element an event really started on. e.target is retargeted to the
 // shadow host for events inside (open) shadow roots, which hides inputs.
-function eventTarget(e) {
+export function eventTarget(e) {
   return (e.composedPath && e.composedPath()[0]) || e.target;
 }
 
-function isTypingTarget(el) {
+export function isTypingTarget(el) {
   if (!el) return false;
   if (el.isContentEditable) return true;
   const tag = el.tagName;
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
 }
 
-function activateElement(el) {
+export function activateElement(el) {
   if (isTypingTarget(el)) {
     el.focus();
   } else {
@@ -156,5 +156,30 @@ function activateElement(el) {
     // click() after mousedown/mouseup mirrors real browser order; most sites
     // handle click, but some (e.g. Gmail tabs) only listen on mouseup.
     el.click();
+  }
+}
+
+export function isVisible(el) {
+  if (!el) return false;
+  if (el.offsetParent === null && getComputedStyle(el).position !== "fixed")
+    return false;
+  const rect = el.getBoundingClientRect();
+  return rect.width > 0 && rect.height > 0;
+}
+
+export function safeQuery(selector) {
+  return shadowQuery(selector, document);
+}
+
+// Resolve a selector that may cross shadow roots via " >>> " segments.
+export function shadowQuery(selector, root) {
+  try {
+    const sep = selector.indexOf(" >>> ");
+    if (sep === -1) return root.querySelector(selector);
+    const host = root.querySelector(selector.slice(0, sep));
+    if (!host || !host.shadowRoot) return null;
+    return shadowQuery(selector.slice(sep + 5), host.shadowRoot);
+  } catch (_) {
+    return null;
   }
 }

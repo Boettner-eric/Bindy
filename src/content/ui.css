@@ -1,7 +1,5 @@
-// Styles for Bindy's on-page UI. They're applied inside a closed shadow root
-// (see ui.js), so page CSS can't restyle the bar and Bindy's theme variables
-// never touch the page's own elements.
-const BINDY_UI_CSS = `
+/* Bindy's on-page UI, applied inside a closed shadow root (see ui.js), so page
+   CSS can't restyle it and its theme variables never touch the page. */
 :host {
   /* Don't inherit the page's fonts, colours or spacing. */
   all: initial;
@@ -20,7 +18,7 @@ const BINDY_UI_CSS = `
 /* Maps to variables Arc injects on tabs — see https://arc.net/colors.html */
 .bindy-theme-arc {
   /*
-   * \`background\` is the broad tab canvas; Arc’s flat chrome (sidebar pills, etc.) aligns
+   * `background` is the broad tab canvas; Arc’s flat chrome (sidebar pills, etc.) aligns
    * better with simple-color / backgroundExtra. Use palette background for recessed fields.
    */
   --bindy-bg: var(
@@ -143,7 +141,7 @@ const BINDY_UI_CSS = `
   color: var(--bindy-muted) !important;
 }
 .bindy-bar:focus .bindy-chip--auto-on::after {
-  content: " (on)\\00a0"; /* one extra space worth of width */
+  content: " (on)\00a0"; /* one extra space worth of width */
 }
 .bindy-bar:focus .bindy-chip--auto-off::after {
   content: " (off)";
@@ -267,4 +265,3 @@ const BINDY_UI_CSS = `
 .bindy-modal__list-item--active {
   background-color: var(--bindy-highlight);
 }
-`;
