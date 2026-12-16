@@ -3,6 +3,9 @@
   "description": "Define custom keyboard shortcuts for any site",
   "version": "1.0",
   "manifest_version": 3,
+  "background": {
+    "service_worker": "background.js"
+  },
   "content_scripts": [
     {
       "js": [
@@ -10,6 +13,8 @@
         "scripts/hotkey.js",
         "scripts/selector.js",
         "scripts/iframe.js",
+        "scripts/ui-styles.js",
+        "scripts/ui.js",
         "scripts/bar.js",
         "scripts/themes.js",
         "scripts/modal.js",
@@ -34,7 +39,7 @@
   "permissions": ["storage"],
   "web_accessible_resources": [
     {
-      "resources": ["fonts/FiraCode-Regular.woff2", "settings.html"],
+      "resources": ["fonts/FiraCode-Regular.woff2"],
       "matches": ["<all_urls>"]
     }
   ]

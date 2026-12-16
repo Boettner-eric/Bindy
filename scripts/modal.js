@@ -92,7 +92,7 @@ function openTypePickerModal() {
     modal.appendChild(
       makeHint("j/k to move · Enter to select · Esc to cancel"),
     );
-    document.body.appendChild(modal);
+    mountUi(modal);
   });
 }
 
@@ -162,8 +162,8 @@ function openElementModal(targetEl, bindingType, pageUrl, { onNeedsAlt } = {}) {
       state.selectorAlt = isIframeAlt ? altEl.selector : getSelector(altEl);
       if (isIframeAlt) state.selectorAltIframe = altEl.iframeSelector;
       // Re-show modal and overlay to continue the flow
-      document.body.appendChild(activeOverlay);
-      document.body.appendChild(modal);
+      mountUi(activeOverlay);
+      mountUi(modal);
       clearModalContent(modal);
       const title = document.createElement("div");
       title.className = "bindy-modal__title";
@@ -186,7 +186,7 @@ function openElementModal(targetEl, bindingType, pageUrl, { onNeedsAlt } = {}) {
       title.className = "bindy-modal__title";
       modal.appendChild(title);
       showNameStep(modal, onName, cancel);
-      document.body.appendChild(modal);
+      mountUi(modal);
     }
   });
 }
@@ -405,7 +405,7 @@ function openEditModal(pageBindings, defaults, originalDefaults) {
       };
       document.addEventListener("keydown", handleEscapeKey, true);
 
-      document.body.appendChild(modal);
+      mountUi(modal);
       return;
     }
 
@@ -440,7 +440,7 @@ function openEditModal(pageBindings, defaults, originalDefaults) {
     modal.appendChild(
       makeHint("j/k to move · Enter to select · Esc to cancel"),
     );
-    document.body.appendChild(modal);
+    mountUi(modal);
   });
 }
 
@@ -779,7 +779,7 @@ function openListModal(titleText, labels, onSelect) {
     modal.appendChild(
       makeHint("j/k to move · Enter to select · Esc to cancel"),
     );
-    document.body.appendChild(modal);
+    mountUi(modal);
   });
 }
 
@@ -794,8 +794,8 @@ function createModal() {
   overlay.addEventListener("click", () => {
     if (activeCancel) activeCancel();
   });
-  document.body.appendChild(overlay);
-  preFocusEl = document.activeElement;
+  preFocusEl = deepActiveElement();
+  mountUi(overlay);
   overlay.focus({ preventScroll: true });
   activeOverlay = overlay;
 
@@ -816,7 +816,7 @@ function teardownModal(modal) {
     }
     const el = preFocusEl;
     preFocusEl = null;
-    if (el && document.body.contains(el)) {
+    if (el && el.isConnected) {
       el.focus({ preventScroll: true });
     }
   }

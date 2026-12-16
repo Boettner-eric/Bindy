@@ -64,7 +64,8 @@ const THEMES = [
 const LAYOUTS = ["bar", "sidebar"];
 
 function applyTheme(theme, root) {
-  const el = root || document.documentElement;
+  // Applied inside Bindy's shadow root, never to the page's <html>.
+  const el = root || getUiContainer();
   if (theme.name === "Arc") {
     el.classList.add("bindy-theme-arc");
     // Clear any inline overrides from previous static themes

@@ -1,97 +1,189 @@
-// Child frame: handle messages from the top frame
-function initChildFrame() {
-  let iframeSelector = null;
+// Frame messaging.
+//
+// Frames never act on window.postMessage: everything goes through the service
+// worker (background.js), which page scripts can't reach. The one postMessage
+// left is a "hello" carrying a random token, used only so the top frame can
+// learn which <iframe> element belongs to which frameId. It grants nothing, so
+// a forged or intercepted hello does no harm: unknown tokens are ignored.
 
-  function handleDispatch(selector, selectorAlt) {
-    const el = safeQuery(selector);
-    const alt = selectorAlt ? safeQuery(selectorAlt) : null;
-    const target = (el && isVisible(el)) ? el : alt;
-    if (!target) return;
-    activateElement(target);
-  }
-
-  function handleBindClick(e) {
-    const target = findInteractiveAncestor(e.composedPath()[0] ?? e.target);
-    if (!target) return;
-    e.preventDefault();
-    e.stopPropagation();
-    const selector = getSelector(target);
-    window.parent.postMessage(
-      { type: "bindy-element-picked", selector, iframeSelector },
-      "*",
-    );
-  }
-
-  function handleMessage(evt) {
-    if (evt.source !== window.parent) return;
-    const msg = evt.data;
-    if (!msg || typeof msg.type !== "string" || !msg.type.startsWith("bindy-")) return;
-
-    if (msg.type === "bindy-bind-start") {
-      iframeSelector = msg.iframeSelector;
-      document.addEventListener("click", handleBindClick, true);
-    } else if (msg.type === "bindy-bind-stop") {
-      iframeSelector = null;
-      document.removeEventListener("click", handleBindClick, true);
-    } else if (msg.type === "bindy-dispatch") {
-      // Temporarily remove the click listener so the programmatic click
-      // doesn't re-trigger handleBindClick and send a spurious element pick.
-      document.removeEventListener("click", handleBindClick, true);
-      handleDispatch(msg.selector, msg.selectorAlt);
-      if (iframeSelector) {
-        document.addEventListener("click", handleBindClick, true);
-      }
-    }
-  }
-
-  window.addEventListener("message", handleMessage);
-
-  document.addEventListener("keydown", (e) => {
-    if (isTypingTarget(e.target)) return;
-    window.parent.postMessage({
-      type: "bindy-keydown",
-      key: e.key,
-      ctrlKey: e.ctrlKey,
-      metaKey: e.metaKey,
-      shiftKey: e.shiftKey,
-      altKey: e.altKey,
-    }, "*");
-  }, true);
-}
-
-// Top frame: broadcast binding mode changes to all child iframes
-function notifyIframesBindingMode(entering) {
-  const frames = document.querySelectorAll("iframe");
-  for (const frame of frames) {
-    if (!frame.contentWindow) continue;
-    if (entering) {
-      const sel = getSelector(frame);
-      frame.contentWindow.postMessage(
-        { type: "bindy-bind-start", iframeSelector: sel },
-        "*",
-      );
-    } else {
-      frame.contentWindow.postMessage({ type: "bindy-bind-stop" }, "*");
-    }
+function sendToWorker(msg) {
+  try {
+    return chrome.runtime.sendMessage(msg).catch(() => null);
+  } catch (_) {
+    // The extension was reloaded or removed; this content script is orphaned.
+    return Promise.resolve(null);
   }
 }
 
-// Top frame: register a callback for element picks from child iframes
-function onIframeElementPicked(cb) {
-  window.addEventListener("message", (evt) => {
-    const msg = evt.data;
-    if (!msg || msg.type !== "bindy-element-picked") return;
-    cb({ selector: msg.selector, iframeSelector: msg.iframeSelector });
+// Handle messages relayed by our own service worker, and nothing else.
+// A handler's return value, if any, is sent back as the response.
+function onWorkerMessage(handlers) {
+  chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+    if (sender.id !== chrome.runtime.id || sender.tab) return;
+    const handler =
+      msg && typeof msg.type === "string" && Object.hasOwn(handlers, msg.type)
+        ? handlers[msg.type]
+        : null;
+    if (!handler) return;
+    const result = handler(msg);
+    if (result !== undefined) sendResponse(result);
   });
 }
 
-// Top frame / actions.js: send a binding dispatch into a specific iframe
+function randomToken() {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+// --- Child frames ---
+
+function initChildFrame() {
+  // Only direct children of the top frame can be bound to; the top frame
+  // stores them by their <iframe> selector.
+  const isDirectChild = window.parent === window.top;
+  let picking = false;
+  // Hotkeys the top frame will act on. Other keys never leave this frame.
+  let hotkeys = new Set(["escape"]);
+
+  function handleBindClick(e) {
+    const target = findInteractiveAncestor(eventTarget(e));
+    if (!target) return;
+    e.preventDefault();
+    e.stopPropagation();
+    sendToWorker({ type: "bindy-picked", selector: getSelector(target) });
+  }
+
+  function setPicking(on) {
+    if (!isDirectChild || on === picking) return;
+    picking = on;
+    if (on) document.addEventListener("click", handleBindClick, true);
+    else document.removeEventListener("click", handleBindClick, true);
+  }
+
+  function handleDispatch(selector, selectorAlt) {
+    if (typeof selector !== "string") return;
+    const el = safeQuery(selector);
+    const alt = typeof selectorAlt === "string" ? safeQuery(selectorAlt) : null;
+    const target = el && isVisible(el) ? el : alt;
+    if (!target) return;
+    // Pause the picker so this programmatic click isn't reported as a pick.
+    const wasPicking = picking;
+    setPicking(false);
+    activateElement(target);
+    setPicking(wasPicking);
+  }
+
+  onWorkerMessage({
+    "bindy-bind-mode": (msg) => {
+      setPicking(msg.on === true);
+    },
+    "bindy-keys": (msg) => {
+      if (Array.isArray(msg.keys)) hotkeys = new Set(msg.keys);
+    },
+    "bindy-dispatch": (msg) => {
+      handleDispatch(msg.selector, msg.selectorAlt);
+      return true; // delivered
+    },
+  });
+
+  window.addEventListener("message", (evt) => {
+    if (evt.source !== window.parent) return;
+    const msg = evt.data;
+    if (!msg || msg.type !== "bindy-hello" || typeof msg.token !== "string") return;
+    sendToWorker({ type: "bindy-hello-ack", token: msg.token });
+  });
+
+  document.addEventListener(
+    "keydown",
+    (e) => {
+      if (isModifierKey(e.key)) return;
+      if (isTypingTarget(eventTarget(e))) return;
+      if (!hotkeys.has(formatHotkey(e))) return;
+      sendToWorker({
+        type: "bindy-key",
+        key: e.key,
+        ctrlKey: e.ctrlKey,
+        metaKey: e.metaKey,
+        shiftKey: e.shiftKey,
+        altKey: e.altKey,
+      });
+    },
+    true,
+  );
+
+  // The top frame broadcasts hotkeys when they change; ask once in case it
+  // loaded before this frame did.
+  sendToWorker({ type: "bindy-get-keys" }).then((keys) => {
+    if (Array.isArray(keys)) hotkeys = new Set(keys);
+  });
+}
+
+// --- Top frame ---
+
+const frameIds = new WeakMap(); // <iframe> element -> frameId
+const pendingHellos = new Map(); // token -> { frame, resolve }
+
+// Learn the frameId of an <iframe> element: post it a token, and wait for its
+// content script to send the token back through the service worker, which
+// stamps the reply with the sender's real frameId.
+function identifyFrame(frame) {
+  if (frameIds.has(frame)) return Promise.resolve(frameIds.get(frame));
+  if (!frame.contentWindow) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const token = randomToken();
+    pendingHellos.set(token, { frame, resolve });
+    frame.contentWindow.postMessage({ type: "bindy-hello", token }, "*");
+    setTimeout(() => {
+      if (pendingHellos.delete(token)) resolve(null);
+    }, 1000);
+  });
+}
+
+function handleHelloAck({ token, frameId }) {
+  const pending = pendingHellos.get(token);
+  if (!pending || !Number.isInteger(frameId)) return;
+  pendingHellos.delete(token);
+  frameIds.set(pending.frame, frameId);
+  pending.resolve(frameId);
+}
+
+async function findFrameElement(frameId) {
+  const frames = [...document.querySelectorAll("iframe, frame")];
+  const ids = await Promise.all(frames.map(identifyFrame));
+  const i = ids.indexOf(frameId);
+  return i === -1 ? null : frames[i];
+}
+
+function notifyIframesBindingMode(entering) {
+  sendToWorker({ type: "bindy-bind-mode", on: entering });
+  if (entering) {
+    // Learn frame ids up front so a pick can be matched to its <iframe>.
+    for (const frame of document.querySelectorAll("iframe, frame")) {
+      identifyFrame(frame);
+    }
+  }
+}
+
+function broadcastHotkeys(keys) {
+  sendToWorker({ type: "bindy-keys", keys });
+}
+
+// Send a binding dispatch into a specific iframe. Returns whether the iframe
+// exists; the dispatch itself completes asynchronously.
 function dispatchToIframe(iframeSelector, selector, selectorAlt) {
   const frame = safeQuery(iframeSelector);
   if (!frame?.contentWindow) return false;
-  frame.contentWindow.postMessage(
-    { type: "bindy-dispatch", selector, selectorAlt: selectorAlt || null },
-    "*",
-  );
+  identifyFrame(frame).then((frameId) => {
+    if (frameId === null) return;
+    sendToWorker({
+      type: "bindy-dispatch",
+      frameId,
+      selector,
+      selectorAlt: selectorAlt || null,
+    }).then((delivered) => {
+      // The frame went away or was replaced; identify it again next time.
+      if (delivered !== true) frameIds.delete(frame);
+    });
+  });
   return true;
 }

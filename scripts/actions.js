@@ -101,7 +101,7 @@ function executeBinding(binding, ctx) {
       openSettingsPicker();
       return true;
     case "blur":
-      if (document.activeElement) document.activeElement.blur();
+      deepActiveElement()?.blur();
       return true;
   }
   return false;
@@ -111,7 +111,8 @@ function openSettingsPicker() {
   openListModal("Settings", ["Theme", "Layout", "Open settings page"], (i) => {
     if (i === 0) openThemePicker();
     else if (i === 1) openLayoutPicker();
-    else window.open(chrome.runtime.getURL("settings.html"));
+    // Opened by the service worker, so settings.html needn't be web-accessible.
+    else sendToWorker({ type: "bindy-open-settings" });
   });
 }
 

@@ -211,7 +211,7 @@ function scopeHint(scope) {
   if (scope === BUILTIN_SCOPE) return "Default keybinds — active on every page";
   if (scope === "/") return "Active on every page";
   if (scope.endsWith("/")) return `Active on all paths under ${scope}`;
-  return `Active on pages starting with ${scope}`;
+  return `Active on ${scope} and the pages below it`;
 }
 
 function selectScope(scope) {

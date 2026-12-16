@@ -133,6 +133,12 @@ function findInteractiveAncestor(el) {
   return null;
 }
 
+// The element an event really started on. e.target is retargeted to the
+// shadow host for events inside (open) shadow roots, which hides inputs.
+function eventTarget(e) {
+  return (e.composedPath && e.composedPath()[0]) || e.target;
+}
+
 function isTypingTarget(el) {
   if (!el) return false;
   if (el.isContentEditable) return true;

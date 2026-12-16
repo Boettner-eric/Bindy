@@ -1,11 +1,15 @@
-const fontStyle = document.createElement("style");
-fontStyle.textContent = `@font-face {
+// @font-face rules don't work inside shadow roots, so the font is declared on
+// the page. Only the top frame shows UI, so only it needs the font.
+function injectFontFace() {
+  const fontStyle = document.createElement("style");
+  fontStyle.textContent = `@font-face {
   font-family: "Bindy Fira Code";
   src: url("${chrome.runtime.getURL("fonts/FiraCode-Regular.woff2")}") format("woff2");
   font-weight: 400;
   font-style: normal;
 }`;
-document.head.appendChild(fontStyle);
+  (document.head || document.documentElement).appendChild(fontStyle);
+}
 
 const DEFAULT_BINDINGS = [
   {
@@ -73,6 +77,7 @@ function initTopFrame() {
   let previousFocus = null;
   let autoObserver = null;
   const autoPresence = new Map();
+  injectFontFace();
   function getPagePath() {
     return `${window.location.host}${window.location.pathname}`;
   }
@@ -166,6 +171,17 @@ function initTopFrame() {
     pageBindings = split.userBindings;
     renderBar(bar, effectiveDefaults, pageBindings);
     syncAutoObserver();
+    broadcastHotkeys(forwardableHotkeys());
+  }
+
+  // Keys child frames should forward to us: everything that can fire while
+  // focus is outside the bar, plus Escape to leave bind mode.
+  function forwardableHotkeys() {
+    const live = [
+      ...filterByMode(effectiveDefaults, false),
+      ...filterByMode(pageBindings, false),
+    ];
+    return [...new Set([...live.map((b) => b.hotkey), "escape"])];
   }
 
   async function loadInitialState() {
@@ -191,8 +207,17 @@ function initTopFrame() {
   function clearSelection() {
     if (selectedElement) {
       selectedElement.classList.remove("bindy-selected");
+      selectedElement.style.removeProperty("--bindy-accent");
       selectedElement = null;
     }
+  }
+
+  function markSelected(el) {
+    clearSelection();
+    selectedElement = el;
+    // Theme variables live in Bindy's shadow root, so pass the accent along.
+    el.style.setProperty("--bindy-accent", uiAccentColor());
+    el.classList.add("bindy-selected");
   }
 
   function toggleBindingMode() {
@@ -244,30 +269,33 @@ function initTopFrame() {
 
   async function handleClick(e) {
     if (!bindingMode || !awaitingClick) return;
+    // Clicks on Bindy's own bar aren't picks.
+    if (isFromBindyUi(e)) return;
     e.preventDefault();
     e.stopImmediatePropagation();
-    const target = findInteractiveAncestor(e.composedPath()[0] ?? e.target);
+    const target = findInteractiveAncestor(eventTarget(e));
     if (!target) return;
 
     if (awaitingClick.onAltElement) {
       const { onAltElement } = awaitingClick;
       awaitingClick = null;
-      clearSelection();
-      selectedElement = target;
-      target.classList.add("bindy-selected");
+      markSelected(target);
       showDirections(directions, "Alternate element captured");
       onAltElement(target);
       return;
     }
 
-    clearSelection();
-    selectedElement = target;
-    target.classList.add("bindy-selected");
+    markSelected(target);
     await completeElementPick(target);
   }
 
-  async function handleIframeElementPicked({ selector, iframeSelector }) {
-    if (!bindingMode || !awaitingClick) return;
+  // A child frame picked an element. The service worker tells us which frame
+  // it came from; find that frame's <iframe> element in this document.
+  async function handleIframeElementPicked({ selector, frameId }) {
+    if (!bindingMode || !awaitingClick || typeof selector !== "string") return;
+    const frame = await findFrameElement(frameId);
+    if (!frame || !bindingMode || !awaitingClick) return;
+    const iframeSelector = getSelector(frame);
 
     if (awaitingClick.onAltElement) {
       const { onAltElement } = awaitingClick;
@@ -285,11 +313,11 @@ function initTopFrame() {
   }
 
   function focusBar() {
-    if (document.activeElement === bar) {
+    if (deepActiveElement() === bar) {
       bar.blur();
       restorePreviousFocus();
     } else {
-      previousFocus = document.activeElement;
+      previousFocus = deepActiveElement();
       bar.focus({ preventScroll: true });
     }
   }
@@ -297,13 +325,13 @@ function initTopFrame() {
   function restorePreviousFocus() {
     const el = previousFocus;
     previousFocus = null;
-    if (el && document.body.contains(el)) {
+    if (el && el.isConnected) {
       el.focus({ preventScroll: true });
     }
   }
 
   function doToggleBarHidden() {
-    const wasBarFocused = document.activeElement === bar;
+    const wasBarFocused = deepActiveElement() === bar;
     const temporarilyShown = wasBarFocused && bar.classList.contains("bindy-bar--hidden");
     bar.blur();
     if (wasBarFocused) restorePreviousFocus();
@@ -322,9 +350,9 @@ function initTopFrame() {
       return;
     }
 
-    if (isTypingTarget(e.target) && !e.ctrlKey && !e.metaKey && !e.altKey) return;
+    if (isTypingTarget(eventTarget(e)) && !e.ctrlKey && !e.metaKey && !e.altKey) return;
 
-    const barFocused = document.activeElement === bar;
+    const barFocused = deepActiveElement() === bar;
 
     if (barFocused && isPlainEscape(e)) {
       e.preventDefault();
@@ -360,8 +388,8 @@ function initTopFrame() {
 
   // Click bar to deliberately focus it (activates focused-mode bindings)
   bar.addEventListener("mousedown", () => {
-    if (document.activeElement !== bar) {
-      previousFocus = document.activeElement;
+    if (deepActiveElement() !== bar) {
+      previousFocus = deepActiveElement();
     }
   });
   bar.addEventListener("click", () => {
@@ -370,9 +398,9 @@ function initTopFrame() {
 
   function mount() {
     if (!document.body) return;
-    document.body.appendChild(bar);
-    document.body.appendChild(directions);
-    document.body.appendChild(focusTrap);
+    mountUi(bar);
+    mountUi(directions);
+    mountUi(focusTrap);
   }
 
   if (document.body) mount();
@@ -380,21 +408,30 @@ function initTopFrame() {
 
   document.addEventListener("click", handleClick, true);
   document.addEventListener("keydown", handleKeys, true);
-  onIframeElementPicked(handleIframeElementPicked);
 
-  window.addEventListener("message", (evt) => {
-    const msg = evt.data;
-    if (!msg || msg.type !== "bindy-keydown") return;
-    handleKeys({
-      key: msg.key,
-      ctrlKey: msg.ctrlKey,
-      metaKey: msg.metaKey,
-      shiftKey: msg.shiftKey,
-      altKey: msg.altKey,
-      target: document.body,
-      preventDefault() {},
-      stopPropagation() {},
-    });
+  // Child frames reach us only through the service worker, never through
+  // window messages, so a page or ad frame can't forge keys or picks.
+  onWorkerMessage({
+    "bindy-get-keys": () => forwardableHotkeys(),
+    "bindy-key": (msg) => {
+      if (typeof msg.key !== "string") return;
+      handleKeys({
+        key: msg.key,
+        ctrlKey: !!msg.ctrlKey,
+        metaKey: !!msg.metaKey,
+        shiftKey: !!msg.shiftKey,
+        altKey: !!msg.altKey,
+        target: document.body,
+        preventDefault() {},
+        stopPropagation() {},
+      });
+    },
+    "bindy-picked": (msg) => {
+      handleIframeElementPicked(msg);
+    },
+    "bindy-hello-ack": (msg) => {
+      handleHelloAck(msg);
+    },
   });
 
   // After cmd+tab, focus the invisible trap so keydown events reach the

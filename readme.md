@@ -6,7 +6,7 @@ A chrome extension to allow users to define custom keyboard shortcuts on any web
 
 ## How it works
 
-Bindy captures the dom path of a user selected element then when you press the hotkey it emulates a user click. For iframes it uses a child worker to pass selectors and click events so they can get captured in any context. All of bindy's functionality is achieved via vanilla js and chrome functions and there is no network traffic or external dependencies.
+Bindy captures the dom path of a user selected element then when you press the hotkey it emulates a user click. Frames talk to each other only through the extension's service worker, so websites can't send or read Bindy's messages, and the bar and modals live in a closed shadow root that pages can't inspect. All of bindy's functionality is achieved via vanilla js and chrome functions and there is no network traffic or external dependencies.
 
 ## Features
 
@@ -48,7 +48,7 @@ All default shortcuts can be rebound (including the edit keybind) from the edit 
 - This page: the exact current url (i.e. https://www.youtube.com/watch)
 - This site: the current url path (i.e https://www.youtube.com)
 - All pages: every website
-- Custom path: a simple pattern for a subset of paths (i.e. /watch)
+- Custom path: a host plus a path (i.e. www.youtube.com/watch). It matches that path and the pages below it, but not lookalikes such as /watch-later or another host that starts with the same name
 
 ## Settings Page
 
