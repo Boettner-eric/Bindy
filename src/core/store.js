@@ -5,7 +5,7 @@
 // `area` is chrome.storage.local, or anything with the same promise-based
 // get/set, which keeps this testable without a browser.
 
-import { effectiveDefaults, OVERRIDABLE, originalDefault } from "./defaults.js";
+import { effectiveDefaults, LEADER, OVERRIDABLE, originalDefault } from "./defaults.js";
 import { hotkeyId, isValidHotkey } from "./hotkey.js";
 import { SHOWS, TRIGGERS, bindingError, cleanBinding, newId } from "./schema.js";
 import { scopesOverlap } from "./scope.js";
@@ -48,9 +48,11 @@ export function createStore(area) {
       .map((o) => ({ id: o.id, name: o.name, scope: o.scope }));
   }
 
-  function patchError(patch) {
+  function patchError(name, patch) {
     if (!patch || typeof patch !== "object") return "missing patch";
-    for (const k of Object.keys(patch)) if (!OVERRIDABLE.includes(k)) return `can't change ${k}`;
+    // The leader must stay reachable: only its key can change.
+    const allowed = name === LEADER ? ["hotkey"] : OVERRIDABLE;
+    for (const k of Object.keys(patch)) if (!allowed.includes(k)) return `can't change ${k}`;
     if (patch.hotkey !== undefined && !isValidHotkey(patch.hotkey)) return "bad hotkey";
     if (patch.trigger !== undefined && !TRIGGERS.includes(patch.trigger)) return "bad trigger";
     if (patch.show !== undefined && !SHOWS.includes(patch.show)) return "bad show";
@@ -89,7 +91,7 @@ export function createStore(area) {
 
     async setDefault({ name, patch }) {
       if (!originalDefault(name)) return { ok: false, error: "unknown built-in" };
-      const error = patchError(patch);
+      const error = patchError(name, patch);
       if (error) return { ok: false, error };
       const { bindings, defaultOverrides } = await read();
       defaultOverrides[name] = { ...defaultOverrides[name], ...patch };
@@ -128,7 +130,7 @@ export function createStore(area) {
         }
       }
       for (const [name, patch] of Object.entries(data.defaultOverrides || {})) {
-        if (originalDefault(name) && !patchError(patch)) defaultOverrides[name] = { ...defaultOverrides[name], ...patch };
+        if (originalDefault(name) && !patchError(name, patch)) defaultOverrides[name] = { ...defaultOverrides[name], ...patch };
       }
       await area.set({ bindings, defaultOverrides });
       return { ok: true, added, skipped, invalid };

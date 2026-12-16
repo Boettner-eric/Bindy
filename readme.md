@@ -22,7 +22,7 @@ Bindy captures the dom path of a user selected element then when you press the h
 2. in the bindy folder run `npm install` then `npm run build` (needs Node 22 or newer). This creates a `dist` folder
 3. go to `chrome://extensions` and enable Developer mode in the top right corner
 4. click `load unpacked` and select the `dist` folder inside bindy
-5. press `ctrl + f` to focus bindy and start binding new shortcuts!
+5. press `ctrl + f` (the leader key) then `b` to start binding new shortcuts!
 
 ## Development
 
@@ -33,24 +33,28 @@ Bindy captures the dom path of a user selected element then when you press the h
 
 ## Default Keyboard Shortcuts
 
-| Shortcut | Action                 |
-| -------- | ---------------------- |
-| `ctrl+f` | Focus the Bindy bar    |
-| `ctrl+b` | Toggle bind mode       |
-| `ctrl+e` | Edit existing bindings |
-| `ctrl+h` | Show / hide the bar    |
-| `ctrl+s` | Open settings          |
+Bindy's own actions sit behind a leader key, so they don't take over the browser's shortcuts. Press the leader to open the layer, then one key:
 
-All default shortcuts can be rebound (including the edit keybind) from the edit screen (`ctrl + e`).
+| Keys         | Action                 |
+| ------------ | ---------------------- |
+| `ctrl+f`     | The leader: open or close the layer |
+| leader → `b` | Bind a new shortcut    |
+| leader → `e` | Edit existing bindings |
+| leader → `h` | Show / hide the bar    |
+| leader → `s` | Open settings          |
+
+A key that's bound runs and closes the layer. Any other key is ignored and the layer stays open; `Escape`, the leader again, or a click on the page closes it. Focus stays where it was, so the leader works from inside text fields and iframes. You can also click the bar to open the layer.
+
+The leader can be changed under Leader key in settings (`ctrl+f` is a placeholder for now). Sites can block keys they handle themselves, so settings also lets you assign the leader as a browser shortcut, which always works. The other defaults can be rebound from the edit screen (leader → `e`).
 
 ## Binding Modes
 
 ![binding modes](images/mode.png)
 
-- **Pinned** keeps shortcuts visible in the bar and active regardless of focus state
-- **Background** hides a shortcut from the bar but keeps it active. When the bar is focused it expands to show all background shortcuts
-- **Focused** hides a shortcut from the bar and only lets it activate when the bar is focused. This is most useful for uncommon shortcuts or global shortcuts that you don't always need
-- **Focused, pinned** keeps a shortcut visible in the bar but only lets it activate when the bar is focused, so you can see it without it taking over a key the site uses
+- **Pinned** keeps shortcuts visible in the bar and active all the time
+- **Background** hides a shortcut from the bar but keeps it active. When the layer is open the bar expands to show all background shortcuts
+- **Leader** hides a shortcut from the bar and only runs it after the leader key. This is most useful for uncommon shortcuts, or keys the site already uses
+- **Leader, pinned** keeps a shortcut visible in the bar but only runs it after the leader key, so you can see it without it taking over a key the site uses
 
 Hotkeys follow the physical key, so a binding keeps working with Option/Alt held or on another keyboard layout. If two bindings use the same key on a page, the one with the more specific scope wins (a page beats a site, a site beats all pages), and your own bindings beat the defaults. Bindy warns you when a new hotkey clashes but still saves it.
 

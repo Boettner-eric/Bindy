@@ -44,10 +44,10 @@ Everything lives in `chrome.storage.local`:
 
 | | `show: "always"` | `show: "layer"` |
 |---|---|---|
-| `trigger: "direct"` | Pinned: shown, always works | Background: hidden until the bar is focused, always works |
-| `trigger: "leader"` | Focused, pinned: shown, works only in the layer | Focused: hidden, works only in the layer |
+| `trigger: "direct"` | Pinned: shown, always works | Background: shown in the layer, always works |
+| `trigger: "leader"` | Leader, pinned: shown, works only in the layer | Leader: shown in the layer, works only there |
 
-Until the leader key ships, the layer is "while the bar is focused".
+The layer opens with the leader key (the built-in `leader` binding, or the `open-layer` browser command if the user assigned one). A bound key runs and closes it; any other key is swallowed and it stays open. Focus never moves.
 
 ## Scopes
 
@@ -62,20 +62,21 @@ Until the leader key ships, the layer is "while the bar is focused".
 | `emulate` | `hotkey` (same shape as a binding's hotkey) |
 | `scroll` | `dy`, or `to: "top" \| "bottom"` |
 | `hint` | none |
-| `builtin` | `name`: one of `toggleBindingMode`, `editBinding`, `focusBar`, `toggleBarHidden`, `openSettings`, `changeTheme`, `changeLayout`, `blur` |
+| `builtin` | `name`: one of `leader`, `toggleBindingMode`, `editBinding`, `toggleBarHidden`, `openSettings`, `changeTheme`, `changeLayout`, `blur` |
 
 A binding's type can be changed only where no new input is needed: between `click`, `toggle` (if it has a second element) and `autoClick`, or to `hint`. Anything else means binding again.
 
-Built-in overrides may set `hotkey`, `trigger`, `show` and `enabled`.
+Built-in overrides may set `hotkey`, `trigger`, `show` and `enabled`, except the leader, which only lets its `hotkey` change so the layer stays reachable.
 
 ## Precedence
 
 When several bindings match a key press:
 
-1. With the layer open, leader bindings come before direct ones. Outside it, only direct bindings fire (and `focusBar`, so the layer can be opened).
-2. User bindings beat built-ins.
-3. The most specific scope wins: a path beats a site, a site beats all pages.
-4. Then the oldest binding.
+1. The leader key always toggles the layer, whatever else uses it.
+2. With the layer open, leader bindings come before direct ones. Outside it, only direct bindings fire.
+3. User bindings beat built-ins.
+4. The most specific scope wins: a path beats a site, a site beats all pages.
+5. Then the oldest binding.
 
 ## Writes
 

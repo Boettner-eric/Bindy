@@ -211,29 +211,54 @@ try {
     check("font is still reachable for the bar", war[1] === "loaded", war[1]);
     await shot(page, "bar.png");
 
-    // Focus: ctrl+f focuses the bar inside the shadow root; Escape returns focus to the input.
+    // The layer: the leader (ctrl+f) opens it from inside a text field without
+    // moving focus. Unbound keys are swallowed and it stays open; Escape shuts it.
     const ti = await evaluate(page, `(() => { const r = document.getElementById('ti').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
     await click(page, ti.x, ti.y);
-    const inputFocused = await evaluate(page, `document.activeElement.id`);
-    await key(page, "f", 2);
-    const barFocused = await evaluate(page, `document.activeElement.tagName`);
+    const leader = () => key(page, "f", 2);
+    await leader();
+    await shot(page, "layer.png");
+    await key(page, "q");
+    await key(page, "q");
+    const whileOpen = await evaluate(page, `({ id: document.activeElement.id, value: document.getElementById('ti').value })`);
     await key(page, "Escape");
-    const back = await evaluate(page, `document.activeElement.id`);
-    check("ctrl+f focuses the bar, Escape returns focus to the input", inputFocused === "ti" && barFocused === "BINDY-UI" && back === "ti", `${inputFocused} -> ${barFocused} -> ${back}`);
+    await key(page, "q");
+    const afterEsc = await evaluate(page, `({ id: document.activeElement.id, value: document.getElementById('ti').value })`);
+    check("the leader opens the layer without moving focus; unbound keys stay in the layer", whileOpen.id === "ti" && whileOpen.value === "", JSON.stringify(whileOpen));
+    check("Escape closes the layer", afterEsc.id === "ti" && afterEsc.value === "q", JSON.stringify(afterEsc));
 
-    // Settings open through the service worker.
-    await key(page, "s", 2);
+    // A bound key runs and closes the layer.
+    const t0 = await evaluate(page, "topClicks");
+    await leader();
+    await key(page, "q"); // unbound: layer stays open
+    await key(page, "x");
+    await key(page, "q"); // layer closed: types
+    const afterRun = await evaluate(page, `({ clicks: topClicks, value: document.getElementById('ti').value })`);
+    check("a bound key in the layer runs, then the layer closes", afterRun.clicks === t0 + 1 && afterRun.value === "qq", JSON.stringify(afterRun));
+
+    // From inside the iframe: the leader and the next key reach the top frame.
+    await inFrameBlank();
+    await leader();
+    await key(page, "x");
+    await sleep(300);
+    check("the layer works with focus inside the iframe", (await evaluate(page, "topClicks")) === t0 + 2);
+    await click(page, ti.x, ti.y);
+
+    // Settings open through the service worker: leader, s.
+    await leader();
+    await key(page, "s");
     await shot(page, "settings-modal.png");
     await key(page, "j"); await key(page, "j"); await key(page, "Enter");
     await sleep(800);
     const { targetInfos } = await send("Target.getTargets");
     const settingsTabs = targetInfos.filter((t) => t.type === "page" && t.url.endsWith("/settings.html")).length;
-    check("ctrl+s → Open settings page opens the options page", settingsTabs === 1, `${settingsTabs} settings tabs`);
+    check("leader, s → Open settings page opens the options page", settingsTabs === 1, `${settingsTabs} settings tabs`);
     check("focus returns to the input after the modal closes", (await evaluate(page, "document.activeElement.id")) === "ti");
 
-    // Bind flow across the frame boundary: ctrl+b, Click element, pick in iframe, name, key, scope, mode.
+    // Bind flow across the frame boundary: leader b, Click element, pick in iframe, name, key, scope, mode.
     await blankTop();
-    await key(page, "b", 2);
+    await leader();
+    await key(page, "b");
     await shot(page, "bind-modal.png");
     await key(page, "Enter");
     await click(page, frameRect.x + 50, frameRect.y + 20); // the iframe's button
@@ -265,8 +290,9 @@ try {
     check("the new iframe binding works", (await evaluate(page, "childClicks")) === c0 + 1);
     check("picking did not click the iframe button itself", c0 === 1, `childClicks before z: ${c0}`);
 
-    // Edit flow: ctrl+e, pick "kid" (3rd: x, y, z), Edit name, rename.
-    await key(page, "e", 2);
+    // Edit flow: leader e, pick "kid" (3rd: x, y, z), Edit name, rename.
+    await leader();
+    await key(page, "e");
     await key(page, "j"); await key(page, "j");
     await shot(page, "edit-modal.png");
     await key(page, "Enter");

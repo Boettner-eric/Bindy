@@ -76,9 +76,6 @@ function runBuiltin(name, ctx) {
     case "editBinding":
       ctx.editBindings();
       return true;
-    case "focusBar":
-      ctx.focusBar();
-      return true;
     case "toggleBarHidden":
       ctx.toggleBarHidden();
       return true;

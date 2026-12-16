@@ -48,6 +48,8 @@ export function initChildFrame() {
   // Ids of hotkeys the top frame will act on (see hotkeyId). Other keys
   // never leave this frame.
   let hotkeys = new Set(["Escape"]);
+  // While the top frame's layer is open, every key goes to it.
+  let layerOpen = false;
 
   function handleBindClick(e) {
     const target = findInteractiveAncestor(eventTarget(e));
@@ -84,6 +86,9 @@ export function initChildFrame() {
     "bindy-keys": (msg) => {
       if (Array.isArray(msg.keys)) hotkeys = new Set(msg.keys);
     },
+    "bindy-layer": (msg) => {
+      layerOpen = msg.open === true;
+    },
     "bindy-dispatch": (msg) => {
       handleDispatch(msg.selector, msg.selectorAlt);
       return true; // delivered
@@ -101,8 +106,14 @@ export function initChildFrame() {
     "keydown",
     (e) => {
       if (isModifierKey(e.key)) return;
-      if (isTypingTarget(eventTarget(e))) return;
-      if (!eventIds(e).some((id) => hotkeys.has(id))) return;
+      if (layerOpen) {
+        e.preventDefault();
+        e.stopPropagation();
+      } else {
+        // Plain typing stays in the field; chords like the leader still count.
+        if (isTypingTarget(eventTarget(e)) && !e.ctrlKey && !e.metaKey && !e.altKey) return;
+        if (!eventIds(e).some((id) => hotkeys.has(id))) return;
+      }
       sendToWorker({
         type: "bindy-key",
         key: e.key,
@@ -171,6 +182,10 @@ export function notifyIframesBindingMode(entering) {
 
 export function broadcastHotkeys(keys) {
   sendToWorker({ type: "bindy-keys", keys });
+}
+
+export function broadcastLayer(open) {
+  sendToWorker({ type: "bindy-layer", open });
 }
 
 // Send a binding dispatch into a specific iframe. Returns whether the iframe

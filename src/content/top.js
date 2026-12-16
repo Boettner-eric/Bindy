@@ -4,12 +4,13 @@
 import { executeBinding } from "./actions.js";
 import { createBar, createDirections, createFocusTrap, hideDirections, renderBar, setBarActive, setBarHidden, showDirections } from "./bar.js";
 import { editFlow, newBindingFlow } from "./flows.js";
-import { broadcastHotkeys, dispatchToIframe, findFrameElement, handleHelloAck, notifyIframesBindingMode, onWorkerMessage } from "./frames.js";
+import { broadcastHotkeys, broadcastLayer, dispatchToIframe, findFrameElement, handleHelloAck, notifyIframesBindingMode, onWorkerMessage } from "./frames.js";
 import { closeModal, isModalOpen } from "./modal.js";
 import { activateElement, eventTarget, findInteractiveAncestor, getSelector, isTypingTarget, isVisible, safeQuery, shadowQuery } from "./selector.js";
 import { applyLayout, applyTheme } from "./theme.js";
-import { deepActiveElement, isFromBindyUi, mountUi, uiAccentColor } from "./ui.js";
-import { hotkeyId, hotkeyMatches, isPlainEscape } from "../core/hotkey.js";
+import { isFromBindyUi, mountUi, uiAccentColor } from "./ui.js";
+import { LEADER } from "../core/defaults.js";
+import { hotkeyId, hotkeyMatches, isModifierKey, isPlainEscape } from "../core/hotkey.js";
 import { pageUrlOf, scopeSpecificity } from "../core/scope.js";
 import { bindingsForPage, getBarHidden, loadBindings, onBarHiddenChange, onBindingsChange, toggleBarHidden } from "../core/storage.js";
 import { getLayout, getTheme, onLayoutChange, onThemeChange } from "../core/themes.js";
@@ -27,16 +28,16 @@ function injectFontFace() {
   (document.head || document.documentElement).appendChild(fontStyle);
 }
 
-const isFocusBar = (b) => b.action.type === "builtin" && b.action.name === "focusBar";
+const isLeader = (b) => b.action.type === "builtin" && b.action.name === LEADER;
 
 function initTopFrame() {
   let state = { bindings: [], defaults: [] };
   let pageBindings = []; // enabled user bindings for this page
   let liveDefaults = []; // enabled built-ins
+  let layerOpen = false;
   let flowRunning = false;
   let pickRequest = null;
   let selectedElement = null;
-  let previousFocus = null;
   let notifyTimer = null;
   let autoObserver = null;
   const autoPresence = new Map();
@@ -57,23 +58,29 @@ function initTopFrame() {
     broadcastHotkeys(forwardableHotkeys());
   }
 
-  // Ids of keys child frames should forward to us: everything that can fire
-  // while focus is outside the bar, plus Escape to cancel a pick.
+  // Ids of keys child frames should forward to us while the layer is shut:
+  // direct bindings (the leader among them), plus Escape to cancel a pick.
+  // While the layer is open they forward every key.
   function forwardableHotkeys() {
-    const live = [...liveDefaults, ...pageBindings].filter((b) => b.trigger === "direct" || isFocusBar(b));
+    const live = [...liveDefaults, ...pageBindings].filter((b) => b.trigger === "direct");
     return [...new Set([...live.map((b) => hotkeyId(b.hotkey)), "Escape"])];
   }
 
-  // The binding a key press runs. With the bar focused (the layer), leader
-  // bindings come first; otherwise only direct ones fire. Then user bindings
-  // beat built-ins, and the most specific scope wins.
-  function findBinding(e, layerOpen) {
+  function isLeaderKey(e) {
+    const leader = liveDefaults.find(isLeader);
+    return !!leader && hotkeyMatches(leader.hotkey, e);
+  }
+
+  // The binding a key press runs. In the layer, leader bindings come first,
+  // then direct ones on the same key; outside it only direct ones fire. Then
+  // user bindings beat built-ins, and the most specific scope wins.
+  function findBinding(e, inLayer) {
     const usable = [...pageBindings, ...liveDefaults].filter(
-      (b) => hotkeyMatches(b.hotkey, e) && (b.trigger === "direct" || layerOpen || isFocusBar(b)),
+      (b) => !isLeader(b) && hotkeyMatches(b.hotkey, e) && (b.trigger === "direct" || inLayer),
     );
     usable.sort(
       (a, b) =>
-        (layerOpen ? (b.trigger === "leader") - (a.trigger === "leader") : 0) ||
+        (inLayer ? (b.trigger === "leader") - (a.trigger === "leader") : 0) ||
         !!a.builtin - !!b.builtin ||
         scopeSpecificity(b.scope) - scopeSpecificity(a.scope) ||
         (a.created || 0) - (b.created || 0),
@@ -256,40 +263,44 @@ function initTopFrame() {
     editFlow({ bindings: pageBindings, defaults: liveDefaults, notify });
   }
 
-  function focusBar() {
-    if (deepActiveElement() === bar) {
-      bar.blur();
-      restorePreviousFocus();
-    } else {
-      previousFocus = deepActiveElement();
-      bar.focus({ preventScroll: true });
-    }
+  // --- The layer ---
+  // The leader key opens it; focus stays where it was. A bound key runs and
+  // closes it; any other key is swallowed and it stays open. Escape, the
+  // leader again, or a click on the page closes it.
+
+  function setLayer(open) {
+    if (open === layerOpen) return;
+    layerOpen = open;
+    bar.classList.toggle("bindy-bar--layer", open);
+    broadcastLayer(open);
   }
 
-  function restorePreviousFocus() {
-    const el = previousFocus;
-    previousFocus = null;
-    if (el?.isConnected) el.focus({ preventScroll: true });
-  }
-
-  function doToggleBarHidden() {
-    const wasBarFocused = deepActiveElement() === bar;
-    const temporarilyShown = wasBarFocused && bar.classList.contains("bindy-bar--hidden");
-    bar.blur();
-    if (wasBarFocused) restorePreviousFocus();
-    if (!temporarilyShown) toggleBarHidden();
-  }
-
-  const ctx = { toggleBindingMode, editBindings, focusBar, toggleBarHidden: doToggleBarHidden };
+  const ctx = { toggleBindingMode, editBindings, toggleBarHidden };
 
   // --- Keys ---
+
+  function swallow(e) {
+    e.preventDefault();
+    e.stopPropagation();
+  }
 
   function handleKeys(e) {
     // Keys Bindy emulates itself must not trigger bindings again.
     if (e.isTrusted === false) return;
 
+    if (layerOpen) {
+      if (isModifierKey(e.key)) return;
+      swallow(e);
+      if (isPlainEscape(e) || isLeaderKey(e)) return setLayer(false);
+      const m = findBinding(e, true);
+      if (!m) return; // not bound: stay open
+      setLayer(false);
+      executeBinding(m, ctx);
+      return;
+    }
+
     if (flowRunning) {
-      // While picking, Escape or the bind key again cancels.
+      // While picking an element, Escape cancels (so does a direct bind key, if the user made one).
       if (isModalOpen()) return;
       const m = findBinding(e, false);
       if (isPlainEscape(e) || (m?.action.type === "builtin" && m.action.name === "toggleBindingMode")) {
@@ -302,27 +313,31 @@ function initTopFrame() {
     if (isModalOpen()) return;
     if (isTypingTarget(eventTarget(e)) && !e.ctrlKey && !e.metaKey && !e.altKey) return;
 
-    const layerOpen = deepActiveElement() === bar;
-    if (layerOpen && isPlainEscape(e)) {
-      e.preventDefault();
-      e.stopPropagation();
-      bar.blur();
-      restorePreviousFocus();
+    if (isLeaderKey(e)) {
+      swallow(e);
+      setLayer(true);
       return;
     }
-
-    const match = findBinding(e, layerOpen);
-    if (match && executeBinding(match, ctx)) {
-      e.preventDefault();
-      e.stopPropagation();
-    }
+    const match = findBinding(e, false);
+    if (match && executeBinding(match, ctx)) swallow(e);
   }
 
-  // Click the bar to focus it deliberately (opens the layer).
-  bar.addEventListener("mousedown", () => {
-    if (deepActiveElement() !== bar) previousFocus = deepActiveElement();
+  // Clicking the bar opens or closes the layer without taking focus; a click
+  // anywhere else on the page closes it.
+  bar.addEventListener("mousedown", (e) => {
+    e.preventDefault();
+    setLayer(!layerOpen);
   });
-  bar.addEventListener("click", () => bar.focus({ preventScroll: true }));
+  document.addEventListener(
+    "pointerdown",
+    (e) => {
+      if (layerOpen && !isFromBindyUi(e)) setLayer(false);
+    },
+    true,
+  );
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) setLayer(false);
+  });
 
   function mount() {
     if (!document.body) return;
@@ -360,10 +375,15 @@ function initTopFrame() {
     "bindy-hello-ack": (msg) => {
       handleHelloAck(msg);
     },
+    // The browser-level leader shortcut (chrome.commands), via the worker.
+    "bindy-leader": () => {
+      if (flowRunning || isModalOpen()) return;
+      setLayer(!layerOpen);
+    },
   });
 
   // After cmd+tab, focus the invisible trap so keydown events reach the
-  // document without opening the layer on the bar.
+  // document.
   window.addEventListener("focus", () => {
     const ae = document.activeElement;
     if (!ae || ae === document.body || ae === document.documentElement) {

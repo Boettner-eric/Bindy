@@ -51,5 +51,10 @@
         "<all_urls>"
       ]
     }
-  ]
+  ],
+  "commands": {
+    "open-layer": {
+      "description": "Open Bindy's layer (the leader key)"
+    }
+  }
 }

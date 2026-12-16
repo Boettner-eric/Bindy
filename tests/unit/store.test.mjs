@@ -52,9 +52,12 @@ test("clashes are reported but saved", async () => {
   assert.deepEqual(res.conflicts.map((c) => c.name), ["site"]);
   const other = await store.apply({ op: "put", binding: click("elsewhere", "s", "other.com/") });
   assert.deepEqual(other.conflicts, []);
-  const builtin = await store.apply({ op: "put", binding: makeBinding({ name: "mine", hotkey: { code: "KeyB", mods: ["ctrl"], key: "b" }, scope: "/", action: { type: "hint" } }) });
-  assert.deepEqual(builtin.conflicts.map((c) => c.id), ["default:toggleBindingMode"]);
-  assert.equal(Object.keys(area.dump().bindings).length, 4);
+  // Clashes count only within the same trigger: "b" in the layer is "bind".
+  const direct = await store.apply({ op: "put", binding: makeBinding({ name: "mine", hotkey: { code: "KeyB", mods: [], key: "b" }, scope: "/", action: { type: "hint" } }) });
+  assert.deepEqual(direct.conflicts, []);
+  const layer = await store.apply({ op: "put", binding: makeBinding({ name: "mine too", hotkey: { code: "KeyB", mods: [], key: "b" }, trigger: "leader", scope: "/", action: { type: "hint" } }) });
+  assert.deepEqual(layer.conflicts.map((c) => c.id), ["default:toggleBindingMode"]);
+  assert.equal(Object.keys(area.dump().bindings).length, 5);
 });
 
 test("invalid bindings are refused (B2)", async () => {
@@ -78,11 +81,16 @@ test("auto-click toggles and default overrides", async () => {
   assert.equal((await store.apply({ op: "toggleAuto", id: auto.id })).active, true);
   assert.equal(area.dump().bindings[auto.id].action.active, true);
 
-  assert.equal((await store.apply({ op: "setDefault", name: "focusBar", patch: { hotkey: { code: "KeyJ", mods: ["alt"], key: "j" } } })).ok, true);
-  assert.equal((await store.apply({ op: "setDefault", name: "focusBar", patch: { action: {} } })).ok, false);
+  assert.equal((await store.apply({ op: "setDefault", name: "leader", patch: { hotkey: { code: "KeyJ", mods: ["alt"], key: "j" } } })).ok, true);
+  assert.equal((await store.apply({ op: "setDefault", name: "editBinding", patch: { action: {} } })).ok, false);
+  // The leader must stay reachable.
+  assert.equal((await store.apply({ op: "setDefault", name: "leader", patch: { trigger: "leader" } })).ok, false);
+  assert.equal((await store.apply({ op: "setDefault", name: "leader", patch: { enabled: false } })).ok, false);
+  assert.equal((await store.apply({ op: "setDefault", name: "editBinding", patch: { enabled: false } })).ok, true);
+  await store.apply({ op: "resetDefault", name: "editBinding" });
   assert.equal((await store.apply({ op: "setDefault", name: "__proto__", patch: {} })).ok, false);
-  assert.deepEqual(area.dump().defaultOverrides, { focusBar: { hotkey: { code: "KeyJ", mods: ["alt"], key: "j" } } });
-  await store.apply({ op: "resetDefault", name: "focusBar" });
+  assert.deepEqual(area.dump().defaultOverrides, { leader: { hotkey: { code: "KeyJ", mods: ["alt"], key: "j" } } });
+  await store.apply({ op: "resetDefault", name: "leader" });
   assert.deepEqual(area.dump().defaultOverrides, {});
 });
 
@@ -95,11 +103,11 @@ test("import merges an export, skipping what's already there", async () => {
       b_aaaa1111: click("x", "x"),
       b_bbbb2222: { id: "b_bbbb2222", name: "broken", hotkey: { code: "KeyQ", mods: [], key: "q" }, trigger: "direct", show: "always", scope: "/", action: { type: "nope" }, enabled: true },
     },
-    defaultOverrides: { focusBar: { hotkey: { code: "KeyK", mods: ["ctrl"], key: "k" } }, notABuiltin: { enabled: false } },
+    defaultOverrides: { leader: { hotkey: { code: "KeyK", mods: ["ctrl"], key: "k" } }, notABuiltin: { enabled: false } },
   };
   const first = await store.apply({ op: "import", data: exported });
   assert.deepEqual([first.ok, first.added, first.skipped, first.invalid], [true, 1, 0, 1]);
-  assert.deepEqual(area.dump().defaultOverrides, { focusBar: { hotkey: { code: "KeyK", mods: ["ctrl"], key: "k" } } });
+  assert.deepEqual(area.dump().defaultOverrides, { leader: { hotkey: { code: "KeyK", mods: ["ctrl"], key: "k" } } });
   assert.notEqual(Object.keys(area.dump().bindings)[0], "b_aaaa1111", "imported bindings get new ids");
 
   const again = await store.apply({ op: "import", data: exported });

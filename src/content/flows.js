@@ -2,7 +2,7 @@
 // modal.js. Each returns when it's done; storage writes go to the worker.
 
 import { openWizard } from "./modal.js";
-import { originalDefault } from "../core/defaults.js";
+import { LEADER, originalDefault } from "../core/defaults.js";
 import { formatHotkey, hasMainModifier, sameHotkey } from "../core/hotkey.js";
 import { MODES, convertAction, convertibleTypes, makeBinding, modeOf } from "../core/schema.js";
 import { ALL_PAGES, pageUrlOf, siteScopeOf } from "../core/scope.js";
@@ -215,14 +215,17 @@ async function editDefault(w, b) {
     !sameHotkey(original.hotkey, b.hotkey) || original.trigger !== b.trigger || original.show !== b.show;
   const choices = [
     ["Edit hotkey", async () => {
-      const hotkey = await w.key(`New hotkey for "${b.name}"`);
+      const hotkey = await w.key(name === LEADER ? "New leader key" : `New hotkey for "${b.name}"`);
       return hotkey && setDefault(name, { hotkey });
     }],
-    ["Edit mode", async () => {
+  ];
+  // The leader always works and only its key can change.
+  if (name !== LEADER) {
+    choices.push(["Edit mode", async () => {
       const mode = await modeStep(w, b);
       return mode && setDefault(name, mode);
-    }],
-  ];
+    }]);
+  }
   if (overridden) {
     choices.push([`Reset to [${formatHotkey(original.hotkey)}]`, () => resetDefault(name)]);
   }

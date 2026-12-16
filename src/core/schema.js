@@ -5,13 +5,13 @@ import { isValidHotkey } from "./hotkey.js";
 export const TRIGGERS = ["direct", "leader"];
 export const SHOWS = ["always", "layer"];
 
-// The four ways a binding can behave, as offered in the UI. "Layer" means
-// "while the bar is focused" until the leader key arrives.
+// The four ways a binding can behave, as offered in the UI. The layer opens
+// with the leader key; "leader" bindings work only there.
 export const MODES = [
   { trigger: "direct", show: "always", label: "Pinned", hint: "always shown, always works" },
-  { trigger: "direct", show: "layer", label: "Background", hint: "hidden until the bar is focused, always works" },
-  { trigger: "leader", show: "layer", label: "Focused", hint: "hidden, works only while the bar is focused" },
-  { trigger: "leader", show: "always", label: "Focused, pinned", hint: "always shown, works only while the bar is focused" },
+  { trigger: "direct", show: "layer", label: "Background", hint: "shown in the layer, always works" },
+  { trigger: "leader", show: "layer", label: "Leader", hint: "shown in the layer, works after the leader key" },
+  { trigger: "leader", show: "always", label: "Leader, pinned", hint: "always shown, works after the leader key" },
 ];
 
 export function modeOf(b) {
@@ -19,9 +19,9 @@ export function modeOf(b) {
 }
 
 export const BUILTIN_NAMES = [
+  "leader",
   "toggleBindingMode",
   "editBinding",
-  "focusBar",
   "toggleBarHidden",
   "openSettings",
   "changeTheme",

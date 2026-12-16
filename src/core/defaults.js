@@ -3,15 +3,13 @@
 
 import { formatHotkey } from "./hotkey.js";
 
-const ctrl = (code, key) => ({ code, mods: ["ctrl"], key });
-
-function builtin(name, label, hotkey) {
+function builtin(name, label, hotkey, trigger = "leader", show = "layer") {
   return {
     id: `default:${name}`,
     name: label,
     hotkey,
-    trigger: "direct",
-    show: "always",
+    trigger,
+    show,
     scope: "/",
     action: { type: "builtin", name },
     enabled: true,
@@ -19,12 +17,18 @@ function builtin(name, label, hotkey) {
   };
 }
 
+const key = (code, k) => ({ code, mods: [], key: k });
+
+// The leader opens the layer; Bindy's own actions are single keys inside it.
+// The leader's default is a placeholder; it can be changed in settings.
+export const LEADER = "leader";
+
 export const DEFAULT_BINDINGS = [
-  builtin("toggleBindingMode", "bind", ctrl("KeyB", "b")),
-  builtin("editBinding", "edit", ctrl("KeyE", "e")),
-  builtin("focusBar", "focus bar", ctrl("KeyF", "f")),
-  builtin("toggleBarHidden", "hide bar", ctrl("KeyH", "h")),
-  builtin("openSettings", "settings", ctrl("KeyS", "s")),
+  builtin(LEADER, "bindy", { code: "KeyF", mods: ["ctrl"], key: "f" }, "direct", "always"),
+  builtin("toggleBindingMode", "bind", key("KeyB", "b")),
+  builtin("editBinding", "edit", key("KeyE", "e")),
+  builtin("toggleBarHidden", "hide bar", key("KeyH", "h")),
+  builtin("openSettings", "settings", key("KeyS", "s")),
 ];
 
 // Fields of a built-in the user may change.

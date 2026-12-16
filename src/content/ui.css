@@ -56,6 +56,9 @@
 }
 .bindy-bar:focus {
   outline: none !important;
+}
+.bindy-bar--layer {
+  outline: none !important;
   border-color: var(--bindy-accent) !important;
 }
 
@@ -67,7 +70,7 @@
   opacity: 0 !important;
   pointer-events: none !important;
 }
-.bindy-bar--hidden:not(:focus) {
+.bindy-bar--hidden:not(.bindy-bar--layer) {
   opacity: 0 !important;
   pointer-events: none !important;
 }
@@ -92,7 +95,7 @@
   gap: 2px !important;
 }
 
-.bindy-bar--sidebar.bindy-bar--hidden:not(:focus) {
+.bindy-bar--sidebar.bindy-bar--hidden:not(.bindy-bar--layer) {
   opacity: 0 !important;
   pointer-events: none !important;
 }
@@ -110,13 +113,13 @@
 .bindy-bar--sidebar .bindy-chip--unpinned {
   display: none !important;
 }
-.bindy-bar--sidebar:focus .bindy-chip--unpinned {
+.bindy-bar--sidebar.bindy-bar--layer .bindy-chip--unpinned {
   display: block !important;
 }
-.bindy-bar--sidebar:focus .bindy-chip--focused {
+.bindy-bar--sidebar.bindy-bar--layer .bindy-chip--focused {
   color: var(--bindy-accent) !important;
 }
-.bindy-bar--sidebar:focus .bindy-chip-sep {
+.bindy-bar--sidebar.bindy-bar--layer .bindy-chip-sep {
   display: block !important;
 }
 
@@ -127,11 +130,11 @@
 .bindy-chip--unpinned {
   display: none;
 }
-.bindy-bar:focus .bindy-chip--unpinned {
+.bindy-bar--layer .bindy-chip--unpinned {
   display: inline;
   color: var(--bindy-muted);
 }
-.bindy-bar:focus .bindy-chip--focused {
+.bindy-bar--layer .bindy-chip--focused {
   color: var(--bindy-accent);
 }
 .bindy-chip--auto-on {
@@ -140,10 +143,10 @@
 .bindy-chip--auto-off {
   color: var(--bindy-muted) !important;
 }
-.bindy-bar:focus .bindy-chip--auto-on::after {
+.bindy-bar--layer .bindy-chip--auto-on::after {
   content: " (on)\00a0"; /* one extra space worth of width */
 }
-.bindy-bar:focus .bindy-chip--auto-off::after {
+.bindy-bar--layer .bindy-chip--auto-off::after {
   content: " (off)";
 }
 .bindy-chip-sep {
@@ -157,7 +160,7 @@
 .bindy-bar--sidebar .bindy-chip-sep::before {
   content: "-";
 }
-.bindy-bar:focus .bindy-chip-sep {
+.bindy-bar--layer .bindy-chip-sep {
   display: inline;
 }
 

@@ -12,6 +12,15 @@ import { createStore } from "./core/store.js";
 
 const store = createStore(chrome.storage.local);
 
+// The leader as a browser shortcut, if the user assigned one in
+// chrome://extensions/shortcuts. Pages can't block it, and it works with
+// focus in any frame or field.
+chrome.commands.onCommand.addListener(async (command, tab) => {
+  if (command !== "open-layer") return;
+  const tabId = tab?.id ?? (await chrome.tabs.query({ active: true, currentWindow: true }))[0]?.id;
+  if (tabId !== undefined) chrome.tabs.sendMessage(tabId, { type: "bindy-leader" }, { frameId: 0 }).catch(() => {});
+});
+
 function toTopFrame(tabId, msg) {
   return chrome.tabs.sendMessage(tabId, msg, { frameId: 0 });
 }
@@ -66,6 +75,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     // Top frame -> every frame in the tab.
     case "bindy-bind-mode":
     case "bindy-keys":
+    case "bindy-layer":
       if (!fromTop) return;
       chrome.tabs.sendMessage(tabId, msg).catch(() => {});
       return;

@@ -1,7 +1,7 @@
 // The options page: browse, edit and delete bindings by scope. Changes go to
 // the service worker (see core/store.js), which applies them one at a time.
 
-import { originalDefault } from "../core/defaults.js";
+import { LEADER, originalDefault } from "../core/defaults.js";
 import { formatHotkey, hotkeyFromEvent, isModifierKey, sameHotkey } from "../core/hotkey.js";
 import { MODES, actionLabel, convertAction, convertibleTypes, modeOf } from "../core/schema.js";
 import { ALL_PAGES } from "../core/scope.js";
@@ -68,6 +68,7 @@ async function init() {
 
   onBindingsChange(setState);
   setUpBackup();
+  setUpLeader();
 
   document.addEventListener("click", (e) => {
     if (!state.editingId) return;
@@ -81,6 +82,7 @@ async function init() {
 
 function setState({ bindings, overrides, defaults }) {
   Object.assign(state, { bindings, overrides, defaults });
+  renderLeader();
   if (state.selectedScope && state.selectedScope !== BUILTIN_SCOPE && !bindingsIn(state.selectedScope).length) {
     state.selectedScope = sortedScopes().find((s) => s !== BUILTIN_SCOPE) || BUILTIN_SCOPE;
   }
@@ -287,6 +289,7 @@ function renderEditPanel() {
   }
 
   body.appendChild(field("Hotkey", () => hotkeyCapture(b.hotkey, (hotkey) => save({ hotkey })), "Click, then press the new key"));
+  const isLeader = isBuiltin && b.action.name === LEADER;
 
   if (!isBuiltin) {
     body.appendChild(field("Type", () => {
@@ -301,7 +304,7 @@ function renderEditPanel() {
     }, "Other types need a new binding"));
   }
 
-  body.appendChild(field("Mode", () => {
+  if (!isLeader) body.appendChild(field("Mode", () => {
     const sel = document.createElement("select");
     const current = modeOf(b);
     MODES.forEach((m, i) => sel.appendChild(new Option(`${m.label} · ${m.hint}`, String(i), false, m === current)));
@@ -328,7 +331,7 @@ function renderEditPanel() {
     }, "/ for every page, host/ for a site, or host/path"));
   }
 
-  body.appendChild(field("Enabled", () => {
+  if (!isLeader) body.appendChild(field("Enabled", () => {
     const box = document.createElement("input");
     box.type = "checkbox";
     box.checked = b.enabled;
@@ -357,6 +360,35 @@ function renderEditPanel() {
     actions.appendChild(button("Delete binding", () => deleteBinding(b.id)));
   }
   body.appendChild(actions);
+}
+
+// --- Leader key ---
+
+function leaderBinding() {
+  return state.defaults.find((d) => d.action.name === LEADER);
+}
+
+function renderLeader() {
+  const slot = $("leader-capture");
+  const leader = leaderBinding();
+  if (!leader || slot.dataset.capturing) return;
+  slot.replaceChildren(hotkeyCapture(leader.hotkey, async (hotkey) => {
+    const res = await setDefault(LEADER, { hotkey });
+    $("leader-status").textContent = conflictNote(res) || "";
+  }, slot));
+}
+
+async function setUpLeader() {
+  // A browser shortcut can only be assigned by the user, on Chrome's page.
+  $("leader-browser-btn").addEventListener("click", () => chrome.tabs.create({ url: "chrome://extensions/shortcuts" }));
+  const refresh = async () => {
+    const commands = await chrome.commands.getAll();
+    const shortcut = commands.find((c) => c.name === "open-layer")?.shortcut;
+    $("leader-browser").textContent = shortcut ? `Browser shortcut: ${shortcut}` : "Browser shortcut: not set";
+  };
+  refresh();
+  // Pick up a shortcut set in the other tab when the user comes back.
+  window.addEventListener("focus", refresh);
 }
 
 // --- Backup ---
@@ -400,7 +432,8 @@ function setUpBackup() {
   });
 }
 
-function hotkeyCapture(initial, onKey) {
+// `owner` (optional) is marked while capturing, so re-renders leave it alone.
+function hotkeyCapture(initial, onKey, owner) {
   const capture = document.createElement("div");
   capture.className = "hotkey-capture";
   capture.textContent = formatHotkey(initial);
@@ -409,6 +442,7 @@ function hotkeyCapture(initial, onKey) {
 
   function stop(text) {
     capturing = false;
+    if (owner) delete owner.dataset.capturing;
     capture.classList.remove("hotkey-capture--capturing");
     capture.textContent = text;
     document.removeEventListener("keydown", onKeydown, true);
@@ -427,6 +461,7 @@ function hotkeyCapture(initial, onKey) {
   function start() {
     if (capturing) return;
     capturing = true;
+    if (owner) owner.dataset.capturing = "1";
     capture.classList.add("hotkey-capture--capturing");
     capture.textContent = "press key…";
     document.addEventListener("keydown", onKeydown, true);

@@ -64,6 +64,8 @@
     }
     .field input[type="checkbox"] { accent-color: var(--accent); width: 16px; height: 16px; }
 
+    .leader-hint { margin-top: 8px; color: var(--muted); line-height: 1.5; }
+    .leader-browser-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 12px; }
     .backup-row { display: flex; gap: 8px; }
     .backup-row .btn { flex: 1; }
     .backup-status { margin-top: 10px; color: var(--muted); line-height: 1.5; min-height: 1em; }
@@ -463,6 +465,17 @@
             <option value="sidebar">Sidebar</option>
           </select>
         </div>
+      </div>
+      <hr class="sidebar-divider">
+      <div class="sidebar-section">
+        <div class="sidebar-heading">Leader key</div>
+        <div id="leader-capture"></div>
+        <div class="leader-browser-row">
+          <span id="leader-browser">Browser shortcut: not set</span>
+          <button class="btn" id="leader-browser-btn">Set…</button>
+        </div>
+        <div class="leader-hint">Sites can block the leader key; a browser shortcut works everywhere.</div>
+        <div class="leader-hint" id="leader-status"></div>
       </div>
       <hr class="sidebar-divider">
       <div class="sidebar-section">
