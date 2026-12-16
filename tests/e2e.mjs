@@ -66,6 +66,13 @@ const TOP = `http://127.0.0.1:${topSrv.address().port}/`;
 const cspSrv = await serve(() => `<!doctype html><body><p>strict CSP page</p></body>`,
   { "content-security-policy": "default-src 'self'; style-src 'self'; script-src 'none'" });
 const CSP_PAGE = `http://127.0.0.1:${cspSrv.address().port}/`;
+// A button that appears late, then a burst of unrelated DOM changes.
+const autoSrv = await serve(() => `<!doctype html><body><script>
+var adClicks = 0;
+setTimeout(() => { const b = document.createElement('button'); b.id = 'ad'; b.textContent = 'skip'; b.onclick = () => adClicks++; document.body.appendChild(b);
+  let n = 0; const t = setInterval(() => { document.body.appendChild(document.createElement('span')); b.className = 'x' + n; if (++n > 40) clearInterval(t); }, 10); }, 1000);
+</script></body>`);
+const AUTO_SCOPE = `127.0.0.1:${autoSrv.address().port}/`;
 
 // --- Launch Chromium with the extension.
 const udd = fs.mkdtempSync(path.join(outDir, "profile-"));
@@ -132,7 +139,8 @@ try {
     { hotkey: "y", type: "click", selector: "#ib", iframe: "#f", name: "child", mode: "pinned" },
     { hotkey: "alt+˚", type: "click", selector: "#tb", name: "opt", mode: "background" },
     { hotkey: "d", type: "hint", name: "dup1", mode: "pinned" },
-    { hotkey: "d", type: "hint", name: "dup2", mode: "pinned" } ] } }))`);
+    { hotkey: "d", type: "hint", name: "dup2", mode: "pinned" } ],
+    "${AUTO_SCOPE}": [{ hotkey: "a", type: "autoClick", selector: "#ad", autoActive: true, name: "skip ad", mode: "pinned" }] } }))`);
   // Close it: openOptionsPage would otherwise just refocus this tab.
   await send("Target.closeTarget", { targetId: targetOf.get(ext) });
   const page = await open(TOP);
@@ -235,7 +243,7 @@ try {
     const saved = v2.find((b) => b.hotkey.key === "z") || null;
     check("binding picked inside the iframe is saved with its iframe selector", saved?.action.iframe === "#f" && saved?.action.selector === "#ib" && saved?.name === "kid" && saved?.hotkey.code === "KeyZ", JSON.stringify(saved));
     const dup2 = v2.find((b) => b.name === "dup2");
-    check("v1 bindings were migrated once, with the backup kept", store.schemaVersion === 2 && v2.length === 6 && store.bindings["/"].length === 5 && dup2?.enabled === false && !!dup2?.problem,
+    check("v1 bindings were migrated once, with the backup kept", store.schemaVersion === 2 && v2.length === 7 && store.bindings["/"].length === 5 && dup2?.enabled === false && !!dup2?.problem,
       `schema ${store.schemaVersion}, ${v2.length} v2, ${store.bindings?.["/"]?.length} v1, dup2 ${JSON.stringify(dup2)}`);
 
     // The worker applies writes one at a time: none of these may be lost.
@@ -269,6 +277,11 @@ try {
     check("ctrl+e renames a binding through the wizard", renamed?.name === "kiddy" && renamed?.id === saved?.id, renamed?.name);
     check("a bound key typed into the wizard types instead of firing", (await evaluate(page, "childClicks")) === c0 + 1);
 
+    // Auto click fires once when the element appears, despite later churn.
+    const auto = await open(`http://${AUTO_SCOPE}`);
+    await sleep(2500);
+    check("auto click clicks a late element exactly once", (await evaluate(auto, "adClicks")) === 1, `${await evaluate(auto, "adClicks")} clicks`);
+
     // Strict CSP: is the bar still styled inside its shadow root?
     const csp = await open(CSP_PAGE);
     await sleep(500);
@@ -291,7 +304,7 @@ try {
     await sleep(400);
     const view = await evaluate(opts, `(async () => {
       const scopes = [...document.querySelectorAll('#scope-list > *')].map(e => e.textContent.trim());
-      document.querySelector('#scope-list > *:last-child')?.click();
+      [...document.querySelectorAll('#scope-list > *')].find(e => e.textContent.startsWith('${new URL(TOP).host}/'))?.click();
       await new Promise(r => setTimeout(r, 200));
       return { scopes, text: document.querySelector('.content')?.textContent || '' };
     })()`);
@@ -318,7 +331,7 @@ try {
     check("Import reads an old install's dump", /Imported 1 binding/.test(imported.status) && imported.b?.hotkey.code === "KeyH" && imported.scopes.some((x) => x.startsWith("imported.test/")),
       `${imported.status} · ${JSON.stringify(imported.b?.hotkey)}`);
     check("settings shows why a migrated binding was turned off", /Same hotkey as "dup1"/.test(panel.problem) && panel.enabled === false, JSON.stringify(panel));
-    check("settings page lists scopes and bindings", view.scopes.length >= 2 && /kid|top|child/.test(view.text), JSON.stringify(view.scopes));
+    check("settings page lists scopes and bindings", view.scopes.length === 4 && /kiddy/.test(view.text), JSON.stringify(view.scopes));
   }
 } catch (err) {
   check("harness ran to completion", false, err.stack);
@@ -328,7 +341,7 @@ try {
   check("no uncaught errors in any page or extension script", errors.length === 0, errors.join(" | "));
 
   chrome.kill();
-  childSrv.close(); topSrv.close(); cspSrv.close();
+  childSrv.close(); topSrv.close(); cspSrv.close(); autoSrv.close();
   ws.close();
   await sleep(300);
   fs.rmSync(udd, { recursive: true, force: true });

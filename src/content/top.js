@@ -110,7 +110,8 @@ function initTopFrame() {
     }
     if (!active.length) return;
 
-    const observerOpts = { childList: true, subtree: true, attributes: true };
+    // Only attributes that can show or hide an element matter.
+    const observerOpts = { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style", "hidden", "aria-hidden", "open"] };
     const observedRoots = new Set();
     const observeRoot = (root) => {
       if (observedRoots.has(root)) return;
@@ -146,7 +147,17 @@ function initTopFrame() {
       }
     }
 
-    autoObserver = new MutationObserver(checkAll);
+    // Busy pages mutate constantly; batch the checks. A timer rather than
+    // requestAnimationFrame, which never fires in background tabs.
+    let scheduled = false;
+    autoObserver = new MutationObserver(() => {
+      if (scheduled) return;
+      scheduled = true;
+      setTimeout(() => {
+        scheduled = false;
+        checkAll();
+      }, 50);
+    });
     observeRoot(document.body);
     checkAll();
   }
