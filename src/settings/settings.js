@@ -202,13 +202,6 @@ function renderBindings() {
     const nameTd = row.insertCell();
     nameTd.className = "col-name";
     nameTd.textContent = b.name;
-    if (b.problem) {
-      const flag = document.createElement("span");
-      flag.className = "problem-flag";
-      flag.textContent = "!";
-      flag.title = b.problem;
-      nameTd.appendChild(flag);
-    }
 
     row.insertCell().textContent = typeLabel(b);
     row.cells[2].className = "col-type";
@@ -281,13 +274,6 @@ function renderEditPanel() {
     else res = await putBinding({ ...(findEditing() || b), ...patch });
     state.note = { id: b.id, text: conflictNote(res) };
     renderEditPanel();
-  }
-
-  if (b.problem) {
-    const p = document.createElement("div");
-    p.className = "problem-note";
-    p.textContent = b.problem;
-    body.appendChild(p);
   }
 
   if (!isBuiltin) {
@@ -380,14 +366,14 @@ function setUpBackup() {
   const fileInput = $("import-file");
 
   $("export-btn").addEventListener("click", async () => {
-    const data = await storageGet({ schemaVersion: 2, bindingsV2: {}, defaultsV2: {}, theme: "Skeletor", layout: "sidebar" });
-    const blob = new Blob([JSON.stringify({ bindy: "backup", ...data }, null, 2)], { type: "application/json" });
+    const data = await storageGet({ bindings: {}, defaultOverrides: {}, theme: "Skeletor", layout: "sidebar" });
+    const blob = new Blob([JSON.stringify({ bindy: "export", ...data }, null, 2)], { type: "application/json" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
     a.download = `bindy-backup-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-    status.textContent = `Exported ${Object.keys(data.bindingsV2).length} bindings`;
+    status.textContent = `Exported ${Object.keys(data.bindings).length} bindings`;
   });
 
   $("import-btn").addEventListener("click", () => fileInput.click());

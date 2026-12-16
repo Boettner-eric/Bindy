@@ -3,7 +3,7 @@
 // (see store.js) so they're applied one at a time.
 
 import { effectiveDefaults } from "./defaults.js";
-import { SCHEMA_VERSION } from "./schema.js";
+import { bindingError } from "./schema.js";
 import { scopeMatches } from "./scope.js";
 
 export function storageGet(defaults) {
@@ -30,26 +30,25 @@ export const setDefault = (name, patch) => sendStoreOp({ op: "setDefault", name,
 export const resetDefault = (name) => sendStoreOp({ op: "resetDefault", name });
 export const importBackup = (data) => sendStoreOp({ op: "import", data });
 
-// { bindings: [...], overrides: {...}, defaults: [...] }, migrating first if
-// this is the first read after an update.
+const KEYS = { bindings: {}, defaultOverrides: {} };
+
+// { bindings: [...], overrides: {...}, defaults: [...] }
 export async function loadBindings() {
-  let data = await storageGet({ schemaVersion: 1, bindingsV2: {}, defaultsV2: {} });
-  if (data.schemaVersion < SCHEMA_VERSION) {
-    await sendStoreOp({ op: "migrate" });
-    data = await storageGet({ schemaVersion: 1, bindingsV2: {}, defaultsV2: {} });
-  }
-  return toState(data);
+  return toState(await storageGet(KEYS));
 }
 
-function toState({ bindingsV2, defaultsV2 }) {
-  const bindings = Object.values(bindingsV2 || {}).sort((a, b) => (a.created || 0) - (b.created || 0));
-  return { bindings, overrides: defaultsV2 || {}, defaults: effectiveDefaults(defaultsV2 || {}) };
+function toState(data) {
+  const bindings = Object.values(data.bindings || {})
+    .filter((b) => !bindingError(b))
+    .sort((a, b) => (a.created || 0) - (b.created || 0));
+  const overrides = data.defaultOverrides || {};
+  return { bindings, overrides, defaults: effectiveDefaults(overrides) };
 }
 
 export function onBindingsChange(cb) {
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area !== "local" || !(changes.bindingsV2 || changes.defaultsV2)) return;
-    storageGet({ bindingsV2: {}, defaultsV2: {} }).then((data) => cb(toState(data)));
+    if (area !== "local" || !(changes.bindings || changes.defaultOverrides)) return;
+    storageGet(KEYS).then((data) => cb(toState(data)));
   });
 }
 

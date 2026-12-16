@@ -24,26 +24,12 @@ Bindy captures the dom path of a user selected element then when you press the h
 4. click `load unpacked` and select the `dist` folder inside bindy
 5. press `ctrl + f` to focus bindy and start binding new shortcuts!
 
-Updating from an older version keeps your bindings: they're converted to the new format the first time the extension loads, and the old copy is left in storage untouched.
-
-### Moving over from a version you loaded from the bindy folder itself
-
-Chrome keeps each unpacked extension's data under an id made from its folder, so loading `dist` instead of the bindy folder starts with empty bindings. To bring yours across:
-
-1. before switching, open the old Bindy's settings page (`ctrl + s` → Open settings page), open DevTools (`cmd + option + i` or `ctrl + shift + i`) and run this in the Console. It downloads `bindy-old.json`:
-
-   ```js
-   chrome.storage.local.get(null, (d) => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(d)])); a.download = "bindy-old.json"; a.click(); });
-   ```
-
-2. remove the old Bindy, load `dist` as above, open the new settings page and click **Import** under Backup, then pick that file
-
 ## Development
 
 - `npm run watch` rebuilds `dist` whenever a file in `src` changes. Click reload on the extension in `chrome://extensions` to pick it up
 - `npm test` runs the unit tests and an end-to-end suite in a headless Chromium. If you don't have Playwright's Chromium, run `npx playwright install chromium` first or point `CHROMIUM` at a Chromium build
 - `src/core` holds code shared by the content scripts, the settings page and the service worker. `src/content` is the on-page UI and frame relay, `src/settings` the options page
-- `docs/schema-v2.md` describes how bindings are stored
+- `docs/storage.md` describes how bindings are stored
 
 ## Default Keyboard Shortcuts
 
@@ -79,7 +65,7 @@ Hotkeys follow the physical key, so a binding keeps working with Option/Alt held
 
 ![settings page screenshot](images/settings.png)
 
-Bindy has a built in action `ctrl + s` to open a full settings page to edit/delete keybinds for all sites. This can be useful for removing or editing keybinds without actually visiting a site or to fix the page scope for complex urls. Bindings can also be turned off without deleting them, and any binding that needs attention (for example two bindings that shared a key before an update) is marked with a `!` that explains why.
+Bindy has a built in action `ctrl + s` to open a full settings page to edit/delete keybinds for all sites. This can be useful for removing or editing keybinds without actually visiting a site or to fix the page scope for complex urls. Bindings can also be turned off without deleting them, and Export / Import under Backup saves all your bindings to a file and merges them back in.
 
 ## Known Issues
 

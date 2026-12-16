@@ -12,10 +12,6 @@ import { createStore } from "./core/store.js";
 
 const store = createStore(chrome.storage.local);
 
-chrome.runtime.onInstalled.addListener(() => {
-  store.migrate();
-});
-
 function toTopFrame(tabId, msg) {
   return chrome.tabs.sendMessage(tabId, msg, { frameId: 0 });
 }

@@ -1,5 +1,5 @@
 // Bindy's built-in bindings, and how the user's changes to them apply.
-// Overrides are stored per built-in name in `defaultsV2`.
+// Overrides are stored per built-in name in `defaultOverrides`.
 
 import { formatHotkey } from "./hotkey.js";
 

@@ -7,9 +7,18 @@
 
 import { effectiveDefaults, OVERRIDABLE, originalDefault } from "./defaults.js";
 import { hotkeyId, isValidHotkey } from "./hotkey.js";
-import { migrateV1 } from "./migrate.js";
-import { SCHEMA_VERSION, SHOWS, TRIGGERS, bindingError, cleanBinding, newId } from "./schema.js";
+import { SHOWS, TRIGGERS, bindingError, cleanBinding, newId } from "./schema.js";
 import { scopesOverlap } from "./scope.js";
+
+// Only well-formed entries, keyed by id.
+function validBindings(obj) {
+  const out = {};
+  if (!obj || typeof obj !== "object") return out;
+  for (const b of Object.values(obj)) {
+    if (!bindingError(b)) out[b.id] = b;
+  }
+  return out;
+}
 
 export function createStore(area) {
   let queue = Promise.resolve();
@@ -22,146 +31,107 @@ export function createStore(area) {
   }
 
   async function read() {
-    const data = await area.get({ schemaVersion: 1, bindings: {}, bindingsV2: {}, defaultsV2: {} });
-    return data;
-  }
-
-  async function migrate() {
-    const data = await read();
-    if (data.schemaVersion >= SCHEMA_VERSION) return { migrated: false };
-    const { bindingsV2, defaultsV2, report } = migrateV1(data.bindings);
-    await area.set({ schemaVersion: SCHEMA_VERSION, bindingsV2, defaultsV2 });
-    return { migrated: true, report };
+    const data = await area.get({ bindings: {}, defaultOverrides: {} });
+    return { bindings: validBindings(data.bindings), defaultOverrides: data.defaultOverrides || {} };
   }
 
   // Other enabled bindings that the same key would also fire on some page.
-  function conflictsFor(binding, bindingsV2, defaultsV2) {
+  function conflictsFor(binding, bindings, defaultOverrides) {
     if (!binding.enabled) return [];
     const id = hotkeyId(binding.hotkey);
     const others = [
-      ...Object.values(bindingsV2).filter((b) => b.id !== binding.id),
-      ...effectiveDefaults(defaultsV2).filter((d) => d.id !== binding.id),
+      ...Object.values(bindings).filter((b) => b.id !== binding.id),
+      ...effectiveDefaults(defaultOverrides).filter((d) => d.id !== binding.id),
     ];
     return others
       .filter((o) => o.enabled && o.trigger === binding.trigger && hotkeyId(o.hotkey) === id && scopesOverlap(o.scope, binding.scope))
       .map((o) => ({ id: o.id, name: o.name, scope: o.scope }));
   }
 
-  const ops = {
-    async migrate() {
-      return { ok: true, ...(await migrate()) };
-    },
+  function patchError(patch) {
+    if (!patch || typeof patch !== "object") return "missing patch";
+    for (const k of Object.keys(patch)) if (!OVERRIDABLE.includes(k)) return `can't change ${k}`;
+    if (patch.hotkey !== undefined && !isValidHotkey(patch.hotkey)) return "bad hotkey";
+    if (patch.trigger !== undefined && !TRIGGERS.includes(patch.trigger)) return "bad trigger";
+    if (patch.show !== undefined && !SHOWS.includes(patch.show)) return "bad show";
+    if (patch.enabled !== undefined && typeof patch.enabled !== "boolean") return "bad enabled";
+    return null;
+  }
 
+  const ops = {
     async put({ binding }) {
-      await migrate();
-      const b = cleanBinding({ ...binding, problem: undefined });
+      const b = cleanBinding(binding || {});
       const error = bindingError(b);
       if (error) return { ok: false, error };
-      const { bindingsV2, defaultsV2 } = await read();
-      const existing = bindingsV2[b.id];
-      if (existing?.created) b.created = existing.created;
-      if (!b.created) b.created = Date.now();
-      // A problem note stays only while nothing about the binding changed.
-      if (existing?.problem && JSON.stringify(cleanBinding({ ...existing, problem: undefined })) === JSON.stringify(b)) {
-        b.problem = existing.problem;
-      }
-      bindingsV2[b.id] = b;
-      await area.set({ bindingsV2 });
-      return { ok: true, binding: b, conflicts: conflictsFor(b, bindingsV2, defaultsV2) };
+      const { bindings, defaultOverrides } = await read();
+      b.created = bindings[b.id]?.created || b.created || Date.now();
+      bindings[b.id] = b;
+      await area.set({ bindings });
+      return { ok: true, binding: b, conflicts: conflictsFor(b, bindings, defaultOverrides) };
     },
 
     async delete({ id }) {
-      await migrate();
-      const { bindingsV2 } = await read();
-      if (!bindingsV2[id]) return { ok: false, error: "no such binding" };
-      delete bindingsV2[id];
-      await area.set({ bindingsV2 });
+      const { bindings } = await read();
+      if (!Object.hasOwn(bindings, id)) return { ok: false, error: "no such binding" };
+      delete bindings[id];
+      await area.set({ bindings });
       return { ok: true };
     },
 
     async toggleAuto({ id }) {
-      await migrate();
-      const { bindingsV2 } = await read();
-      const b = bindingsV2[id];
+      const { bindings } = await read();
+      const b = Object.hasOwn(bindings, id) ? bindings[id] : null;
       if (!b || b.action.type !== "autoClick") return { ok: false, error: "not an auto-click binding" };
       b.action = { ...b.action, active: !b.action.active };
-      await area.set({ bindingsV2 });
+      await area.set({ bindings });
       return { ok: true, active: b.action.active };
     },
 
     async setDefault({ name, patch }) {
-      await migrate();
       if (!originalDefault(name)) return { ok: false, error: "unknown built-in" };
-      if (!patch || typeof patch !== "object") return { ok: false, error: "missing patch" };
-      for (const k of Object.keys(patch)) if (!OVERRIDABLE.includes(k)) return { ok: false, error: `can't change ${k}` };
-      if (patch.hotkey !== undefined && !isValidHotkey(patch.hotkey)) return { ok: false, error: "bad hotkey" };
-      if (patch.trigger !== undefined && !TRIGGERS.includes(patch.trigger)) return { ok: false, error: "bad trigger" };
-      if (patch.show !== undefined && !SHOWS.includes(patch.show)) return { ok: false, error: "bad show" };
-      if (patch.enabled !== undefined && typeof patch.enabled !== "boolean") return { ok: false, error: "bad enabled" };
-      const { bindingsV2, defaultsV2 } = await read();
-      defaultsV2[name] = { ...defaultsV2[name], ...patch };
-      await area.set({ defaultsV2 });
-      const merged = effectiveDefaults(defaultsV2).find((d) => d.action.name === name);
-      return { ok: true, conflicts: conflictsFor(merged, bindingsV2, defaultsV2) };
-    },
-
-    // Merge a backup into the current bindings. Accepts an export from the
-    // settings page (v2) or a dump of v1 storage. Returns how many were added.
-    async import({ data }) {
-      await migrate();
-      if (!data || typeof data !== "object") return { ok: false, error: "not a Bindy backup" };
-      const { bindingsV2, defaultsV2 } = await read();
-      let incoming = [];
-      let defaults = {};
-      if (data.bindingsV2 && typeof data.bindingsV2 === "object") {
-        incoming = Object.values(data.bindingsV2);
-        defaults = data.defaultsV2 && typeof data.defaultsV2 === "object" ? data.defaultsV2 : {};
-      } else if (data.bindings && typeof data.bindings === "object") {
-        const migrated = migrateV1(data.bindings);
-        incoming = Object.values(migrated.bindingsV2);
-        defaults = migrated.defaultsV2;
-      } else {
-        return { ok: false, error: "no bindings found in that file" };
-      }
-      // Skip anything already here: same scope, key, trigger and action.
-      const fingerprint = (b) => JSON.stringify([b.scope, hotkeyId(b.hotkey), b.trigger, b.action]);
-      const have = new Set(Object.values(bindingsV2).map(fingerprint));
-      let added = 0;
-      let skipped = 0;
-      let invalid = 0;
-      for (const raw of incoming) {
-        const b = cleanBinding({ ...raw, id: newId() });
-        if (bindingError(b)) {
-          invalid++;
-          continue;
-        }
-        if (have.has(fingerprint(b))) {
-          skipped++;
-          continue;
-        }
-        have.add(fingerprint(b));
-        bindingsV2[b.id] = b;
-        added++;
-      }
-      for (const [name, o] of Object.entries(defaults)) {
-        if (!originalDefault(name) || !o || typeof o !== "object") continue;
-        const patch = {};
-        if (isValidHotkey(o.hotkey)) patch.hotkey = o.hotkey;
-        if (TRIGGERS.includes(o.trigger)) patch.trigger = o.trigger;
-        if (SHOWS.includes(o.show)) patch.show = o.show;
-        if (typeof o.enabled === "boolean") patch.enabled = o.enabled;
-        if (Object.keys(patch).length) defaultsV2[name] = { ...defaultsV2[name], ...patch };
-      }
-      await area.set({ bindingsV2, defaultsV2 });
-      return { ok: true, added, skipped, invalid };
+      const error = patchError(patch);
+      if (error) return { ok: false, error };
+      const { bindings, defaultOverrides } = await read();
+      defaultOverrides[name] = { ...defaultOverrides[name], ...patch };
+      await area.set({ defaultOverrides });
+      const merged = effectiveDefaults(defaultOverrides).find((d) => d.action.name === name);
+      return { ok: true, conflicts: conflictsFor(merged, bindings, defaultOverrides) };
     },
 
     async resetDefault({ name }) {
-      await migrate();
-      const { defaultsV2 } = await read();
-      delete defaultsV2[name];
-      await area.set({ defaultsV2 });
+      const { defaultOverrides } = await read();
+      delete defaultOverrides[name];
+      await area.set({ defaultOverrides });
       return { ok: true };
+    },
+
+    // Merge an export from the settings page. Imported bindings get new ids;
+    // ones identical to a binding already here are skipped.
+    async import({ data }) {
+      if (!data || typeof data !== "object" || !data.bindings || typeof data.bindings !== "object") {
+        return { ok: false, error: "not a Bindy export" };
+      }
+      const { bindings, defaultOverrides } = await read();
+      const fingerprint = (b) => JSON.stringify([b.scope, hotkeyId(b.hotkey), b.trigger, b.action]);
+      const have = new Set(Object.values(bindings).map(fingerprint));
+      let added = 0;
+      let skipped = 0;
+      let invalid = 0;
+      for (const raw of Object.values(data.bindings)) {
+        const b = cleanBinding({ ...raw, id: newId() });
+        if (bindingError(b)) invalid++;
+        else if (have.has(fingerprint(b))) skipped++;
+        else {
+          have.add(fingerprint(b));
+          bindings[b.id] = b;
+          added++;
+        }
+      }
+      for (const [name, patch] of Object.entries(data.defaultOverrides || {})) {
+        if (originalDefault(name) && !patchError(patch)) defaultOverrides[name] = { ...defaultOverrides[name], ...patch };
+      }
+      await area.set({ bindings, defaultOverrides });
+      return { ok: true, added, skipped, invalid };
     },
   };
 
@@ -172,6 +142,5 @@ export function createStore(area) {
       if (!fn) return Promise.resolve({ ok: false, error: "unknown operation" });
       return serial(() => fn(msg)).catch((err) => ({ ok: false, error: String(err?.message || err) }));
     },
-    migrate: () => serial(migrate),
   };
 }

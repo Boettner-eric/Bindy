@@ -3,14 +3,14 @@
 //         keeps working whatever the layout or modifiers do to the character
 //   mods  a subset of MOD_ORDER, always in that order
 //   key   a readable label for the bar and settings ("k", "enter")
-// Hotkeys migrated from v1 that couldn't be mapped to a code have code: null
-// and match on the typed character instead.
+// If the browser reports no code for a key, code is null and the hotkey
+// matches on the typed character instead.
 
 export const MOD_ORDER = ["ctrl", "meta", "alt", "shift"];
 export const MODIFIER_KEYS = ["Control", "Meta", "Alt", "Shift", "AltGraph", "CapsLock", "Fn", "FnLock", "Hyper", "Super", "Symbol", "SymbolLock", "OS"];
 
 // US-layout characters for each code, unshifted and shifted. Used for labels
-// and to read v1 hotkey strings.
+// and for emulating keys.
 const PRINTABLE = {
   Backquote: ["`", "~"], Minus: ["-", "_"], Equal: ["=", "+"],
   BracketLeft: ["[", "{"], BracketRight: ["]", "}"], Backslash: ["\\", "|"],
@@ -31,32 +31,6 @@ const NAMED = {
   ArrowLeft: "arrowleft", ArrowRight: "arrowright",
 };
 for (let i = 1; i <= 24; i++) NAMED[`F${i}`] = `f${i}`;
-
-// What macOS types for Option + a key on the US layout, so v1 hotkeys such as
-// "alt+˚" can be read back as alt+KeyK.
-const MAC_OPTION = {
-  "å": "KeyA", "∫": "KeyB", "ç": "KeyC", "∂": "KeyD", "ƒ": "KeyF", "©": "KeyG", "˙": "KeyH",
-  "∆": "KeyJ", "˚": "KeyK", "¬": "KeyL", "µ": "KeyM", "ø": "KeyO", "π": "KeyP", "œ": "KeyQ",
-  "®": "KeyR", "ß": "KeyS", "†": "KeyT", "√": "KeyV", "∑": "KeyW", "≈": "KeyX", "¥": "KeyY",
-  "Ω": "KeyZ", "¡": "Digit1", "™": "Digit2", "£": "Digit3", "¢": "Digit4",
-  "∞": "Digit5", "§": "Digit6", "¶": "Digit7", "•": "Digit8", "ª": "Digit9", "º": "Digit0",
-  "–": "Minus", "≠": "Equal", "“": "BracketLeft", "‘": "BracketRight", "«": "Backslash",
-  "…": "Semicolon", "æ": "Quote", "≤": "Comma", "≥": "Period", "÷": "Slash",
-};
-
-// Reverse tables: label -> code.
-const CODE_FOR_CHAR = {};
-const CODE_FOR_SHIFTED = {};
-for (const [code, [plain, shifted]] of Object.entries(PRINTABLE)) {
-  CODE_FOR_CHAR[plain] = code;
-  if (!/[A-Z]/.test(shifted)) CODE_FOR_SHIFTED[shifted] = code;
-}
-const CODE_FOR_NAME = {};
-for (const [code, name] of Object.entries(NAMED)) {
-  if (!(name in CODE_FOR_NAME)) CODE_FOR_NAME[name] = code;
-}
-CODE_FOR_NAME[" "] = "Space";
-CODE_FOR_NAME.esc = "Escape";
 
 export function isModifierKey(key) {
   return MODIFIER_KEYS.includes(key);
@@ -127,38 +101,6 @@ export function sameHotkey(a, b) {
 
 export function hasMainModifier(h) {
   return h.mods.includes("ctrl") || h.mods.includes("meta");
-}
-
-// Read a v1 hotkey string such as "ctrl+shift+k", "alt+˚" or "shift++".
-export function parseHotkeyString(str) {
-  if (typeof str !== "string" || !str) return null;
-  let rest = str;
-  const mods = new Set();
-  // Peel modifiers off the front; whatever remains is the key, even "+".
-  for (;;) {
-    const m = /^(ctrl|meta|cmd|alt|option|shift)\+(.+)$/i.exec(rest);
-    if (!m) break;
-    const mod = m[1].toLowerCase();
-    mods.add(mod === "cmd" ? "meta" : mod === "option" ? "alt" : mod);
-    rest = m[2];
-  }
-  const typed = rest.length === 1 ? rest : rest.toLowerCase();
-  let code = null;
-  let key = typed.toLowerCase();
-  if (CODE_FOR_NAME[typed.toLowerCase()]) {
-    code = CODE_FOR_NAME[typed.toLowerCase()];
-    key = NAMED[code];
-  } else if (CODE_FOR_CHAR[typed.toLowerCase()]) {
-    code = CODE_FOR_CHAR[typed.toLowerCase()];
-    key = PRINTABLE[code][0];
-  } else if (mods.has("shift") && CODE_FOR_SHIFTED[typed]) {
-    code = CODE_FOR_SHIFTED[typed];
-    key = PRINTABLE[code][0];
-  } else if (mods.has("alt") && MAC_OPTION[typed]) {
-    code = MAC_OPTION[typed];
-    key = PRINTABLE[code][0];
-  }
-  return { code, mods: MOD_ORDER.filter((m) => mods.has(m)), key };
 }
 
 // The KeyboardEvent fields that reproduce a hotkey, for emulation.

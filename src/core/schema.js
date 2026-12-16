@@ -1,9 +1,6 @@
-// Storage schema v2: the shape of a binding, and validation for writes.
-// See docs/schema-v2.md.
+// The shape of a binding, and validation for writes. See docs/storage.md.
 
 import { isValidHotkey } from "./hotkey.js";
-
-export const SCHEMA_VERSION = 2;
 
 export const TRIGGERS = ["direct", "leader"];
 export const SHOWS = ["always", "layer"];
@@ -19,13 +16,6 @@ export const MODES = [
 
 export function modeOf(b) {
   return MODES.find((m) => m.trigger === b.trigger && m.show === b.show) || MODES[0];
-}
-
-// v1 stored one `mode` string.
-export function modeFromV1(mode) {
-  if (mode === "pinned") return { trigger: "direct", show: "always" };
-  if (mode === "focused") return { trigger: "leader", show: "layer" };
-  return { trigger: "direct", show: "layer" };
 }
 
 export const BUILTIN_NAMES = [
@@ -82,13 +72,12 @@ export function bindingError(b) {
   return actionError(b.action);
 }
 
-const BINDING_KEYS = ["id", "name", "hotkey", "trigger", "show", "scope", "action", "enabled", "created", "problem"];
+const BINDING_KEYS = ["id", "name", "hotkey", "trigger", "show", "scope", "action", "enabled", "created"];
 
 // Keep only known fields, so nothing stray is persisted.
 export function cleanBinding(b) {
   const out = {};
   for (const k of BINDING_KEYS) if (b[k] !== undefined) out[k] = b[k];
-  if (!out.problem) delete out.problem;
   return out;
 }
 

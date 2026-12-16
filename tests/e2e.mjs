@@ -131,16 +131,21 @@ async function shot(s, name) {
 }
 
 try {
-  // Seed v1 bindings, as an existing user has them before updating. The
-  // install already wrote an empty v2 store, so clear it to force migration.
+  // Seed bindings from an extension page, before the test page loads.
+  let created = 1;
+  const seed = (id, name, code, key, action, extra = {}) => ({
+    id, name, hotkey: { code, mods: extra.mods || [], key }, trigger: "direct", show: extra.show || "always",
+    scope: extra.scope || "/", action, enabled: extra.enabled ?? true, created: created++,
+  });
+  const seeded = [
+    seed("b_top00001", "top", "KeyX", "x", { type: "click", selector: "#tb" }),
+    seed("b_child001", "child", "KeyY", "y", { type: "click", selector: "#ib", iframe: "#f" }),
+    seed("b_opt00001", "opt", "KeyK", "k", { type: "click", selector: "#tb" }, { mods: ["alt"], show: "layer" }),
+    seed("b_off00001", "off", "KeyW", "w", { type: "click", selector: "#tb" }, { enabled: false }),
+    seed("b_auto0001", "skip ad", "KeyA", "a", { type: "autoClick", selector: "#ad", active: true }, { scope: AUTO_SCOPE }),
+  ];
   const ext = await open(`chrome-extension://${EXT_ID}/settings.html`);
-  await evaluate(ext, `chrome.storage.local.remove(["schemaVersion", "bindingsV2", "defaultsV2"]).then(() => chrome.storage.local.set({ bindings: { "/": [
-    { hotkey: "x", type: "click", selector: "#tb", name: "top", mode: "pinned" },
-    { hotkey: "y", type: "click", selector: "#ib", iframe: "#f", name: "child", mode: "pinned" },
-    { hotkey: "alt+˚", type: "click", selector: "#tb", name: "opt", mode: "background" },
-    { hotkey: "d", type: "hint", name: "dup1", mode: "pinned" },
-    { hotkey: "d", type: "hint", name: "dup2", mode: "pinned" } ],
-    "${AUTO_SCOPE}": [{ hotkey: "a", type: "autoClick", selector: "#ad", autoActive: true, name: "skip ad", mode: "pinned" }] } }))`);
+  await evaluate(ext, `chrome.storage.local.set({ bindings: ${JSON.stringify(Object.fromEntries(seeded.map((b) => [b.id, b])))} })`);
   // Close it: openOptionsPage would otherwise just refocus this tab.
   await send("Target.closeTarget", { targetId: targetOf.get(ext) });
   const page = await open(TOP);
@@ -157,11 +162,13 @@ try {
   await key(page, "y");
   check("hotkey clicks an element inside a cross-origin iframe", (await evaluate(page, "childClicks")) === 1);
 
-  // v1 stored macOS Option+K as "alt+˚"; it now matches the physical key.
+  // macOS Option+K types "˚"; the binding follows the physical key.
   await send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "˚", code: "KeyK", windowsVirtualKeyCode: 75, modifiers: 1 }, page);
   await send("Input.dispatchKeyEvent", { type: "keyUp", key: "˚", code: "KeyK", windowsVirtualKeyCode: 75, modifiers: 1 }, page);
   await sleep(300);
-  check("migrated Option-key binding fires on the physical key", (await evaluate(page, "topClicks")) === 2);
+  check("an Option-key binding fires on the physical key", (await evaluate(page, "topClicks")) === 2);
+  await key(page, "w");
+  check("a turned-off binding doesn't fire", (await evaluate(page, "topClicks")) === 2);
 
   await inFrameBlank();
   await key(page, "x");
@@ -239,18 +246,14 @@ try {
     await sleep(500);
     const ext2 = await open(`chrome-extension://${EXT_ID}/settings.html`);
     const store = await evaluate(ext2, `chrome.storage.local.get(null)`);
-    const v2 = Object.values(store.bindingsV2 || {});
-    const saved = v2.find((b) => b.hotkey.key === "z") || null;
+    const saved = Object.values(store.bindings || {}).find((b) => b.hotkey.key === "z") || null;
     check("binding picked inside the iframe is saved with its iframe selector", saved?.action.iframe === "#f" && saved?.action.selector === "#ib" && saved?.name === "kid" && saved?.hotkey.code === "KeyZ", JSON.stringify(saved));
-    const dup2 = v2.find((b) => b.name === "dup2");
-    check("v1 bindings were migrated once, with the backup kept", store.schemaVersion === 2 && v2.length === 7 && store.bindings["/"].length === 5 && dup2?.enabled === false && !!dup2?.problem,
-      `schema ${store.schemaVersion}, ${v2.length} v2, ${store.bindings?.["/"]?.length} v1, dup2 ${JSON.stringify(dup2)}`);
 
     // The worker applies writes one at a time: none of these may be lost.
     const results = await evaluate(ext2, `Promise.all(Array.from({ length: 12 }, (_, i) => chrome.runtime.sendMessage({ type: "bindy-store", op: "put", binding: {
       id: "b_burst" + i, name: "burst" + i, hotkey: { code: "Digit" + (i % 10), mods: ["alt"], key: String(i % 10) }, trigger: "direct", show: "layer",
       scope: "burst.test/", action: { type: "hint" }, enabled: true } })))`);
-    const burst = Object.keys((await evaluate(ext2, `chrome.storage.local.get("bindingsV2")`)).bindingsV2).filter((id) => id.startsWith("b_burst")).length;
+    const burst = Object.keys((await evaluate(ext2, `chrome.storage.local.get("bindings")`)).bindings).filter((id) => id.startsWith("b_burst")).length;
     check("12 simultaneous writes through the worker are all kept", results.every((r) => r?.ok) && burst === 12, `${burst} kept`);
     const bad = await evaluate(ext2, `chrome.runtime.sendMessage({ type: "bindy-store", op: "put", binding: { id: "b_badone", name: "x", hotkey: { code: "KeyQ", mods: [], key: "q" }, trigger: "direct", show: "always", scope: "/", action: { type: "toggle", selector: "#a" }, enabled: true } })`);
     check("the worker refuses an invalid binding", bad?.ok === false, JSON.stringify(bad));
@@ -262,9 +265,9 @@ try {
     check("the new iframe binding works", (await evaluate(page, "childClicks")) === c0 + 1);
     check("picking did not click the iframe button itself", c0 === 1, `childClicks before z: ${c0}`);
 
-    // Edit flow: ctrl+e, pick "kid" (4th: d, x, y, z), Edit name, rename.
+    // Edit flow: ctrl+e, pick "kid" (3rd: x, y, z), Edit name, rename.
     await key(page, "e", 2);
-    await key(page, "j"); await key(page, "j"); await key(page, "j");
+    await key(page, "j"); await key(page, "j");
     await shot(page, "edit-modal.png");
     await key(page, "Enter");
     await key(page, "Enter"); // Edit name
@@ -273,7 +276,7 @@ try {
     await key(page, "y"); // bound to the child button: must type, not click
     await key(page, "Enter");
     await sleep(500);
-    const renamed = Object.values((await evaluate(ext2, `chrome.storage.local.get("bindingsV2")`)).bindingsV2).find((b) => b.hotkey.key === "z");
+    const renamed = Object.values((await evaluate(ext2, `chrome.storage.local.get("bindings")`)).bindings).find((b) => b.hotkey.key === "z");
     check("ctrl+e renames a binding through the wizard", renamed?.name === "kiddy" && renamed?.id === saved?.id, renamed?.name);
     check("a bound key typed into the wizard types instead of firing", (await evaluate(page, "childClicks")) === c0 + 1);
 
@@ -312,25 +315,26 @@ try {
     await evaluate(opts, `(async () => {
       [...document.querySelectorAll('#scope-list > *')].find(e => e.textContent.startsWith('All pages')).click();
       await new Promise(r => setTimeout(r, 100));
-      [...document.querySelectorAll('.binding-row')].find(r => r.textContent.includes('dup2')).click();
+      [...document.querySelectorAll('.binding-row')].find(r => r.textContent.includes('off')).click();
     })()`);
     await sleep(200);
-    const panel = await evaluate(opts, `({ problem: document.querySelector('.problem-note')?.textContent || '', enabled: document.querySelector('#edit-panel input[type=checkbox]')?.checked })`);
+    const panel = await evaluate(opts, `({ dimmed: !!document.querySelector('.binding-row--disabled.binding-row--active'), enabled: document.querySelector('#edit-panel input[type=checkbox]')?.checked })`);
     await shot(opts, "settings-edit.png");
-    // Import a dump of an old install's storage through the settings page.
-    const backup = path.join(outDir, "bindy-old.json");
-    fs.writeFileSync(backup, JSON.stringify({ bindings: { "imported.test/": [{ hotkey: "alt+˙", type: "hint", name: "from old", mode: "pinned" }] }, theme: "Nord" }));
+    check("settings shows a turned-off binding as off", panel.dimmed && panel.enabled === false, JSON.stringify(panel));
+
+    // Import an export through the settings page.
+    const backup = path.join(outDir, "bindy-export.json");
+    fs.writeFileSync(backup, JSON.stringify({ bindy: "export", bindings: { b_imp00001: seed("b_imp00001", "imported", "KeyH", "h", { type: "hint" }, { mods: ["alt"], scope: "imported.test/" }) } }));
     await send("DOM.enable", {}, opts);
     const { root: optsRoot } = await send("DOM.getDocument", {}, opts);
     const { nodeId: fileNode } = await send("DOM.querySelector", { nodeId: optsRoot.nodeId, selector: "#import-file" }, opts);
     await send("DOM.setFileInputFiles", { nodeId: fileNode, files: [backup] }, opts);
     await sleep(600);
     const imported = await evaluate(opts, `(async () => ({ status: document.getElementById('backup-status').textContent,
-      b: Object.values((await chrome.storage.local.get('bindingsV2')).bindingsV2).find(b => b.name === 'from old') || null,
+      b: Object.values((await chrome.storage.local.get('bindings')).bindings).find(b => b.name === 'imported') || null,
       scopes: [...document.querySelectorAll('#scope-list > *')].map(e => e.textContent.trim()) }))()`);
-    check("Import reads an old install's dump", /Imported 1 binding/.test(imported.status) && imported.b?.hotkey.code === "KeyH" && imported.scopes.some((x) => x.startsWith("imported.test/")),
-      `${imported.status} · ${JSON.stringify(imported.b?.hotkey)}`);
-    check("settings shows why a migrated binding was turned off", /Same hotkey as "dup1"/.test(panel.problem) && panel.enabled === false, JSON.stringify(panel));
+    check("Import adds bindings from an export", /Imported 1 binding/.test(imported.status) && imported.b?.id !== "b_imp00001" && imported.scopes.some((x) => x.startsWith("imported.test/")),
+      `${imported.status} · ${imported.b?.id}`);
     check("settings page lists scopes and bindings", view.scopes.length === 4 && /kiddy/.test(view.text), JSON.stringify(view.scopes));
   }
 } catch (err) {
