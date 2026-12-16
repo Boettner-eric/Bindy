@@ -2,6 +2,7 @@
 // modal.js. Each returns when it's done; storage writes go to the worker.
 
 import { openWizard } from "./modal.js";
+import { COMMANDS } from "../core/commands.js";
 import { LEADER, originalDefault } from "../core/defaults.js";
 import { formatHotkey, hasMainModifier, sameHotkey } from "../core/hotkey.js";
 import { MODES, convertAction, convertibleTypes, makeBinding, modeOf } from "../core/schema.js";
@@ -16,7 +17,7 @@ const NEW_TYPES = [
   { type: "autoClick", label: "Auto click" },
   { type: "emulate", label: "Emulate key" },
   { type: "hint", label: "Hint (display only)" },
-  { type: "action", label: "Built-in action" },
+  { type: "action", label: "Browser or Bindy action" },
 ];
 
 const TYPE_LABELS = {
@@ -27,18 +28,8 @@ const TYPE_LABELS = {
   hint: "Hint (display only)",
 };
 
-export const BUILTIN_ACTIONS = [
-  { label: "bind", action: { type: "builtin", name: "toggleBindingMode" } },
-  { label: "scroll down", action: { type: "scroll", dy: 300 } },
-  { label: "scroll up", action: { type: "scroll", dy: -300 } },
-  { label: "scroll to bottom", action: { type: "scroll", to: "bottom" } },
-  { label: "scroll to top", action: { type: "scroll", to: "top" } },
-  { label: "hide bar", action: { type: "builtin", name: "toggleBarHidden" } },
-  { label: "blur", action: { type: "builtin", name: "blur" } },
-  { label: "change theme", action: { type: "builtin", name: "changeTheme" } },
-  { label: "change layout", action: { type: "builtin", name: "changeLayout" } },
-  { label: "settings", action: { type: "builtin", name: "openSettings" } },
-];
+// Every command but the palette itself, which has its own default key.
+const PICKABLE_COMMANDS = COMMANDS.filter((c) => !c.hidden);
 
 const modeLabel = (m) => `${m.label} · ${m.hint}`;
 
@@ -107,10 +98,13 @@ export async function newBindingFlow(ctx) {
     } else if (type === "hint") {
       action = { type: "hint" };
     } else {
-      const i = await w.list("Pick an action", BUILTIN_ACTIONS.map((a) => a.label));
+      const i = await w.list("Pick an action", PICKABLE_COMMANDS.map((c) => `${c.group} · ${c.label}`), {
+        hint: "j/k to move · Enter to select · Esc to cancel · the palette (leader k) finds them faster",
+      });
       if (i === null) return;
-      action = BUILTIN_ACTIONS[i].action;
-      name = BUILTIN_ACTIONS[i].label;
+      const c = PICKABLE_COMMANDS[i];
+      action = { type: "builtin", name: c.name };
+      name = c.label[0].toLowerCase() + c.label.slice(1);
     }
 
     if (name === null) {

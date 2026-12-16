@@ -1,9 +1,11 @@
 // Running a binding's action.
 
 import { dispatchToIframe, sendToWorker } from "./frames.js";
+import { firstTextField } from "./hints.js";
 import { pickFromList } from "./modal.js";
 import { activateElement, isVisible, safeQuery } from "./selector.js";
-import { deepActiveElement } from "./ui.js";
+import { deepActiveElement, mountUi, uiHost } from "./ui.js";
+import { commandOf, isWorkerCommand } from "../core/commands.js";
 import { eventInitForHotkey } from "../core/hotkey.js";
 import { toggleAutoClick } from "../core/storage.js";
 import { LAYOUTS, THEMES, setLayout, setTheme } from "../core/themes.js";
@@ -57,19 +59,109 @@ export function executeBinding(binding, ctx) {
     case "hint":
       // Shown in the bar only; let the key do whatever it normally does.
       return false;
-    case "scroll":
-      if (a.to === "top") window.scrollTo({ top: 0, behavior: "smooth" });
-      else if (a.to === "bottom") window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "smooth" });
-      else window.scrollBy({ top: a.dy, behavior: "smooth" });
-      return true;
     case "builtin":
-      return runBuiltin(a.name, ctx);
+      return runCommand(a.name, ctx);
   }
   return false;
 }
 
-function runBuiltin(name, ctx) {
+// The element scroll commands move: the scrollable box around the focused
+// element or the middle of the window (a mail list, a chat), else the page.
+function scrollTarget() {
+  let el = deepActiveElement();
+  if (!el || el === document.body || el === document.documentElement || el === uiHost) {
+    el = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
+  }
+  while (el && el !== document.body && el !== document.documentElement && el !== uiHost) {
+    const { overflowY } = getComputedStyle(el);
+    if (/auto|scroll|overlay/.test(overflowY) && el.scrollHeight > el.clientHeight + 1) return el;
+    el = el.parentElement || el.getRootNode().host;
+  }
+  return document.scrollingElement || document.documentElement;
+}
+
+function scrollBy(dy) {
+  scrollTarget().scrollBy({ top: dy, behavior: "smooth" });
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    // No clipboard API here (or the page's permissions policy blocks it):
+    // copy from a text area in Bindy's own UI instead.
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.cssText = "position:fixed;opacity:0;pointer-events:none";
+    const before = deepActiveElement();
+    mountUi(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    ta.remove();
+    before?.focus?.({ preventScroll: true });
+    return ok;
+  }
+}
+
+async function copy(ctx, text, what) {
+  ctx.notify?.((await copyText(text)) ? `Copied ${what}` : `Couldn't copy ${what}`);
+}
+
+// Runs a command (core/commands.js). Browser ones go to the service worker.
+export function runCommand(name, ctx) {
+  if (isWorkerCommand(name)) {
+    sendToWorker({ type: "bindy-command", name }).then((res) => {
+      if (res && !res.ok) ctx.notify?.(`${commandOf(name).label} didn't work: ${res.error}`);
+    });
+    return true;
+  }
   switch (name) {
+    case "palette":
+      ctx.openPalette();
+      return true;
+    case "clickHint":
+      ctx.clickByHint();
+      return true;
+    case "focusInput": {
+      const field = firstTextField();
+      if (field) field.focus();
+      else ctx.notify?.("No text field in view");
+      return true;
+    }
+    case "scrollDown":
+      scrollBy(300);
+      return true;
+    case "scrollUp":
+      scrollBy(-300);
+      return true;
+    case "pageDown":
+      scrollBy(innerHeight * 0.85);
+      return true;
+    case "pageUp":
+      scrollBy(-innerHeight * 0.85);
+      return true;
+    case "scrollToTop": {
+      const t = scrollTarget();
+      t.scrollTo({ top: 0, behavior: "smooth" });
+      return true;
+    }
+    case "scrollToBottom": {
+      const t = scrollTarget();
+      t.scrollTo({ top: t.scrollHeight, behavior: "smooth" });
+      return true;
+    }
+    case "copyUrl":
+      copy(ctx, location.href, "page URL");
+      return true;
+    case "copyMarkdownLink": {
+      const title = (document.title || location.href).replace(/[[\]]/g, "\\$&");
+      copy(ctx, `[${title}](${location.href})`, "Markdown link");
+      return true;
+    }
+    case "print":
+      window.print();
+      return true;
     case "toggleBindingMode":
       ctx.toggleBindingMode();
       return true;
@@ -86,21 +178,14 @@ function runBuiltin(name, ctx) {
       openLayoutPicker();
       return true;
     case "openSettings":
-      openSettingsPicker();
+      // Opened by the service worker, so settings.html needn't be web-accessible.
+      sendToWorker({ type: "bindy-open-settings" });
       return true;
     case "blur":
       deepActiveElement()?.blur();
       return true;
   }
   return false;
-}
-
-export async function openSettingsPicker() {
-  const i = await pickFromList("Settings", ["Theme", "Layout", "Open settings page"]);
-  if (i === 0) openThemePicker();
-  else if (i === 1) openLayoutPicker();
-  // Opened by the service worker, so settings.html needn't be web-accessible.
-  else if (i === 2) sendToWorker({ type: "bindy-open-settings" });
 }
 
 export async function openThemePicker() {

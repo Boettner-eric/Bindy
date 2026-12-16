@@ -12,7 +12,9 @@ Bindy captures the dom path of a user selected element then when you press the h
 
 - bind any clickable element to a hotkey
 - emulate an existing hotkey with another one
-- set a hotkey for common browser actions (scroll, theme, layout)
+- a command palette (leader → `k`) to run or bind any of 40+ actions, and switch tabs
+- bind browser actions: tabs (new, close, reopen, pin, mute, move, close others or duplicates, last used), windows, zoom, back and forward
+- bind page helpers: click by hint, focus the first text field, scroll, copy the URL or a Markdown link
 - site-specific hotkeys scoped to the current page path
 - auto click an element when it appears (i.e. a skip ad button)
 
@@ -28,7 +30,7 @@ Bindy captures the dom path of a user selected element then when you press the h
 
 - `npm run watch` rebuilds `dist` whenever a file in `src` changes. Click reload on the extension in `chrome://extensions` to pick it up
 - `npm test` runs the unit tests and an end-to-end suite in a headless Chromium. If you don't have Playwright's Chromium, run `npx playwright install chromium` first or point `CHROMIUM` at a Chromium build
-- `src/core` holds code shared by the content scripts, the settings page and the service worker. `src/content` is the on-page UI and frame relay, `src/settings` the options page
+- `src/core` holds code shared by the content scripts, the settings page and the service worker. `src/content` is the on-page UI and frame relay, `src/worker` the browser commands the service worker runs, `src/settings` the options page
 - `docs/storage.md` describes how bindings are stored
 
 ## Default Keyboard Shortcuts
@@ -42,10 +44,15 @@ Bindy's own actions sit behind a leader key, so they don't take over the browser
 | leader → `e` | Edit existing bindings |
 | leader → `h` | Show / hide the bar    |
 | leader → `s` | Open settings          |
+| leader → `k` | Command palette        |
 
 A key that's bound runs and closes the layer. Any other key is ignored and the layer stays open; `Escape`, the leader again, or a click on the page closes it. Focus stays where it was, so the leader works from inside text fields and iframes. You can also click the bar to open the layer.
 
 **Quick bind** (leader → `b`) puts a letter on every clickable element in view. Type one, or click any element (inside iframes too), then press the key you want. The binding is named after the element, works on the current page and is pinned; change any of that later with leader → `e` or in settings. If the key is already in use Bindy tells you; press it again to use it anyway, or pick another. Press `Tab` instead of a letter for the full flow, which also makes toggle, auto click, emulate, hint and built-in action bindings.
+
+**The command palette** (leader → `k`) searches this page's bindings, every command and your open tabs. Type a few letters (`ct` finds "Close tab"), then `Enter` to run it or `Tab` to bind a key to it. A command bound this way works on every page; a plain key goes behind the leader (leader → your key) so it can't take over a site's own shortcuts, while a key with `ctrl`, `alt` or `⌘` works directly. On one of your bindings, `Tab` changes its key. The same commands are under "Browser or Bindy action" in the full bind flow, and settings can switch a binding to another command.
+
+Browser commands need the `tabs` and `sessions` permissions (to list tabs by title and reopen closed ones). They use Chrome's standard extension APIs, so they should also work in Chromium browsers like Dia, but they're only tested in Chromium.
 
 The leader can be changed under Leader key in settings (`ctrl+f` is a placeholder for now). Sites can block keys they handle themselves, so settings also lets you assign the leader as a browser shortcut, which always works. The other defaults can be rebound from the edit screen (leader → `e`).
 

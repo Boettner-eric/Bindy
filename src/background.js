@@ -6,11 +6,30 @@
 // by a website. Child frames may only talk to the top frame; only the top
 // frame may tell child frames to act.
 //
-// It is also the only writer of bindings (see core/store.js).
+// It is also the only writer of bindings (see core/store.js), and runs the
+// browser commands (tabs, windows) for the top frame of a tab.
 
+import { isWorkerCommand } from "./core/commands.js";
 import { createStore } from "./core/store.js";
+import { createBrowserCommands, createRecentTabs, listTabs, switchToTab } from "./worker/commands.js";
 
 const store = createStore(chrome.storage.local);
+const recentTabs = createRecentTabs(chrome);
+const browserCommands = createBrowserCommands(chrome, recentTabs);
+
+chrome.tabs.onActivated.addListener(({ tabId, windowId }) => {
+  recentTabs.activated(windowId, tabId).catch(() => {});
+});
+
+// Resolves to { ok } or { ok: false, error }.
+async function runCommand(name, tab) {
+  try {
+    await browserCommands[name](tab);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: String(e?.message || e) };
+  }
+}
 
 // The leader as a browser shortcut, if the user assigned one in
 // chrome://extensions/shortcuts. Pages can't block it, and it works with
@@ -46,6 +65,26 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   const fromTop = sender.frameId === 0;
 
   switch (msg.type) {
+    // Top frame -> worker: a browser command for this tab, and the tab
+    // switcher's list. Child frames ask the top frame, never the worker.
+    case "bindy-command":
+      if (!fromTop || !isWorkerCommand(msg.name)) return;
+      runCommand(msg.name, sender.tab).then(sendResponse);
+      return true;
+
+    case "bindy-list-tabs":
+      if (!fromTop) return;
+      listTabs(chrome, sender.tab).then(sendResponse, () => sendResponse([]));
+      return true;
+
+    case "bindy-switch-tab":
+      if (!fromTop || !Number.isInteger(msg.tabId)) return;
+      // Only to a tab it was allowed to list.
+      listTabs(chrome, sender.tab)
+        .then((tabs) => (tabs.some((t) => t.id === msg.tabId) ? switchToTab(chrome, msg.tabId) : null))
+        .then(() => sendResponse(true), () => sendResponse(false));
+      return true;
+
     // Child frame -> top frame, tagged with the frame it really came from.
     case "bindy-key":
     case "bindy-picked":

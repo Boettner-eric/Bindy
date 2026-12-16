@@ -60,11 +60,12 @@ The layer opens with the leader key (the built-in `leader` binding, or the `open
 | `click`, `toggle` | `selector`, optional `iframe`, `selectorAlt`, `selectorAltIframe` (toggle requires `selectorAlt`) |
 | `autoClick` | `selector`, optional `iframe`, `active` |
 | `emulate` | `hotkey` (same shape as a binding's hotkey) |
-| `scroll` | `dy`, or `to: "top" \| "bottom"` |
 | `hint` | none |
-| `builtin` | `name`: one of `leader`, `toggleBindingMode`, `editBinding`, `toggleBarHidden`, `openSettings`, `changeTheme`, `changeLayout`, `blur` |
+| `builtin` | `name`: `leader`, or a command from `src/core/commands.js` (Bindy's own, page helpers like `scrollDown` or `copyUrl`, and browser actions like `newTab` or `zoomIn`) |
 
 A binding's type can be changed only where no new input is needed: between `click`, `toggle` (if it has a second element) and `autoClick`, or to `hint`. Anything else means binding again.
+
+Commands marked `worker: true` use the tabs and windows APIs, so the top frame asks the service worker to run them for its tab (`bindy-command`); child frames never can. The rest run in the page.
 
 Built-in overrides may set `hotkey`, `trigger`, `show` and `enabled`, except the leader, which only lets its `hotkey` change so the layer stays reachable.
 

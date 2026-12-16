@@ -1,6 +1,7 @@
 // The options page: browse, edit and delete bindings by scope. Changes go to
 // the service worker (see core/store.js), which applies them one at a time.
 
+import { COMMANDS } from "../core/commands.js";
 import { LEADER, originalDefault } from "../core/defaults.js";
 import { formatHotkey, hotkeyFromEvent, isModifierKey, sameHotkey } from "../core/hotkey.js";
 import { MODES, actionLabel, convertAction, convertibleTypes, modeOf } from "../core/schema.js";
@@ -15,9 +16,8 @@ const TYPE_LABELS = {
   toggle: "toggle",
   autoClick: "auto click",
   emulate: "emulate key",
-  scroll: "scroll",
   hint: "hint",
-  builtin: "built-in",
+  builtin: "command",
 };
 
 const state = {
@@ -153,7 +153,7 @@ function selectScope(scope) {
 // --- Bindings table ---
 
 function typeLabel(b) {
-  return b.action.type === "builtin" || b.action.type === "scroll" || b.action.type === "emulate"
+  return b.action.type === "builtin" || b.action.type === "emulate"
     ? actionLabel(b.action)
     : TYPE_LABELS[b.action.type] || b.action.type;
 }
@@ -302,6 +302,19 @@ function renderEditPanel() {
       sel.addEventListener("change", () => save({ action: convertAction(b.action, sel.value) }));
       return sel;
     }, "Other types need a new binding"));
+  }
+
+  if (!isBuiltin && b.action.type === "builtin") {
+    body.appendChild(field("Command", () => {
+      const sel = document.createElement("select");
+      const groups = new Map();
+      for (const c of COMMANDS.filter((c) => !c.hidden || c.name === b.action.name)) {
+        if (!groups.has(c.group)) groups.set(c.group, sel.appendChild(Object.assign(document.createElement("optgroup"), { label: c.group })));
+        groups.get(c.group).appendChild(new Option(c.label, c.name, false, c.name === b.action.name));
+      }
+      sel.addEventListener("change", () => save({ action: { type: "builtin", name: sel.value } }));
+      return sel;
+    }));
   }
 
   if (!isLeader) body.appendChild(field("Mode", () => {

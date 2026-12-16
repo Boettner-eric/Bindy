@@ -1,18 +1,21 @@
 // The top frame: the bar, hotkey matching, and the bind and edit flows.
 // Child frames only relay keys and clicks to it (see frames.js).
 
-import { executeBinding } from "./actions.js";
+import { executeBinding, runCommand } from "./actions.js";
 import { createBar, createDirections, createFocusTrap, hideDirections, renderBar, setBarActive, setBarHidden, showDirections } from "./bar.js";
 import { editFlow, newBindingFlow } from "./flows.js";
-import { broadcastForwardAll, broadcastHotkeys, dispatchToIframe, findFrameElement, handleHelloAck, notifyIframesBindingMode, onWorkerMessage } from "./frames.js";
+import { broadcastForwardAll, broadcastHotkeys, dispatchToIframe, findFrameElement, handleHelloAck, notifyIframesBindingMode, onWorkerMessage, sendToWorker } from "./frames.js";
 import { collectHintTargets, showHints } from "./hints.js";
 import { closeModal, isModalOpen } from "./modal.js";
+import { closePalette, isPaletteOpen, openPalette } from "./palette.js";
 import { activateElement, elementLabel, eventTarget, findInteractiveAncestor, getSelector, isTypingTarget, isVisible, safeQuery, shadowQuery } from "./selector.js";
 import { applyLayout, applyTheme } from "./theme.js";
 import { isFromBindyUi, mountUi, uiAccentColor } from "./ui.js";
 import { LEADER } from "../core/defaults.js";
+import { COMMANDS } from "../core/commands.js";
 import { formatHotkey, hotkeyFromEvent, hotkeyId, hotkeyMatches, isModifierKey, isPlainEscape } from "../core/hotkey.js";
-import { makeBinding } from "../core/schema.js";
+import { actionLabel, makeBinding } from "../core/schema.js";
+import { ALL_PAGES } from "../core/scope.js";
 import { pageUrlOf, scopeSpecificity, scopesOverlap } from "../core/scope.js";
 import { bindingsForPage, getBarHidden, loadBindings, onBarHiddenChange, onBindingsChange, putBinding, toggleBarHidden } from "../core/storage.js";
 import { getLayout, getTheme, onLayoutChange, onThemeChange } from "../core/themes.js";
@@ -42,6 +45,7 @@ function initTopFrame() {
   let pickCleanup = null;
   let keyTrap = null; // takes every key while quick bind waits for one
   let captureCancel = null;
+  let hintCancel = null; // click-by-hint is showing its letters
   let forwardingAll = false;
   let selectedElement = null;
   let notifyTimer = null;
@@ -247,17 +251,21 @@ function initTopFrame() {
     resolve(value);
   }
 
-  // Other enabled direct bindings the key would collide with in this scope.
-  function clashesFor(hotkey, scope) {
+  // Other enabled bindings (built-ins too) the key would collide with.
+  function clashesFor(hotkey, scope, trigger, exceptId = null) {
     const id = hotkeyId(hotkey);
-    return state.bindings.filter(
-      (b) => b.enabled && b.trigger === "direct" && hotkeyId(b.hotkey) === id && scopesOverlap(b.scope, scope),
+    return [...state.bindings, ...liveDefaults].filter(
+      (b) => b.enabled && b.id !== exceptId && b.trigger === trigger && hotkeyId(b.hotkey) === id && scopesOverlap(b.scope, scope),
     );
   }
 
-  // Wait for the key to bind. A key already in use is flagged; pressing it
-  // again uses it anyway. Resolves to a hotkey, or null if cancelled.
-  function captureHotkey(name, scope) {
+  // How a binding's key reads: "x", "ctrl+x", or "leader x".
+  const keyText = (hotkey, trigger) => (trigger === "leader" ? `leader ${formatHotkey(hotkey)}` : formatHotkey(hotkey));
+
+  // Wait for the key to bind. triggerFor(hotkey) says whether it will be a
+  // direct or a leader key. A key already in use is flagged; pressing it
+  // again uses it anyway. Resolves to { hotkey, trigger }, or null.
+  function captureHotkey(name, { scope, triggerFor = () => "direct", exceptId = null, hint = "" } = {}) {
     return new Promise((resolve) => {
       let confirming = null;
       const say = (text) => showDirections(directions, text);
@@ -268,18 +276,19 @@ function initTopFrame() {
         hideDirections(directions);
         resolve(value);
       }
-      say(`Press a key for “${name}” · Esc to cancel`);
+      say(`Press a key for “${name}”${hint ? ` · ${hint}` : ""} · Esc to cancel`);
       keyTrap = (e) => {
         if (isPlainEscape(e)) return done(null);
         const hotkey = hotkeyFromEvent(e);
-        const label = formatHotkey(hotkey);
-        if (isLeaderKey(e)) return say(`[${label}] is the leader key · press another key`);
-        const clash = clashesFor(hotkey, scope);
+        const trigger = triggerFor(hotkey);
+        const label = keyText(hotkey, trigger);
+        if (isLeaderKey(e)) return say(`[${formatHotkey(hotkey)}] is the leader key · press another key`);
+        const clash = clashesFor(hotkey, scope, trigger, exceptId);
         if (clash.length && confirming !== hotkeyId(hotkey)) {
           confirming = hotkeyId(hotkey);
           return say(`[${label}] already runs “${clash[0].name}” here · press it again to use it anyway, or another key`);
         }
-        done(hotkey);
+        done({ hotkey, trigger });
       };
       captureCancel = () => done(null);
       syncForwarding();
@@ -343,8 +352,9 @@ function initTopFrame() {
       }
       const name = picked.label || "click";
       const scope = pageUrlOf(window.location);
-      const hotkey = await captureHotkey(name, scope);
-      if (!hotkey) return;
+      const key = await captureHotkey(name, { scope });
+      if (!key) return;
+      const { hotkey } = key;
       const action = { type: "click", selector: picked.selector };
       if (picked.iframe) action.iframe = picked.iframe;
       const res = await putBinding(makeBinding({ name, hotkey, scope, action }));
@@ -362,6 +372,119 @@ function initTopFrame() {
     editFlow({ bindings: pageBindings, defaults: liveDefaults, notify });
   }
 
+  // --- Command palette (leader k) ---
+  // This page's bindings, every command, and the open tabs. Enter runs one;
+  // Tab binds a key to a command, or changes a binding's key.
+
+  const shortUrl = (url) => url.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "");
+
+  function paletteItems() {
+    const live = [...pageBindings, ...liveDefaults];
+    const keyOf = (name) => live.find((b) => b.action.type === "builtin" && b.action.name === name);
+    const bindings = pageBindings
+      .filter((b) => b.action.type !== "builtin" && b.action.type !== "hint")
+      .map((b) => ({
+        label: b.name || actionLabel(b.action),
+        group: "Binding",
+        hotkey: keyText(b.hotkey, b.trigger),
+        search: actionLabel(b.action),
+        bindable: true,
+        binding: b,
+      }));
+    const commands = COMMANDS.filter((c) => !c.hidden).map((c) => {
+      const b = keyOf(c.name);
+      return {
+        label: c.label,
+        group: c.group,
+        hotkey: b ? keyText(b.hotkey, b.trigger) : "",
+        search: `${c.group} ${c.keywords || ""}`,
+        bindable: true,
+        command: c,
+      };
+    });
+    return [...bindings, ...commands];
+  }
+
+  function openCommandPalette() {
+    if (flowRunning || isModalOpen() || keyTrap) return;
+    setLayer(false);
+    const palette = openPalette({ items: paletteItems(), onRun: runPaletteItem, onBind: bindPaletteItem });
+    sendToWorker({ type: "bindy-list-tabs" }).then((tabs) => {
+      if (!Array.isArray(tabs)) return;
+      palette.addItems(tabs.map((t) => ({ label: t.title, detail: shortUrl(t.url), group: "Tab", search: t.url, tab: t })));
+    });
+  }
+
+  function runPaletteItem(item) {
+    if (item.tab) sendToWorker({ type: "bindy-switch-tab", tabId: item.tab.id });
+    else if (item.binding) executeBinding(item.binding, ctx);
+    else if (item.command) runCommand(item.command.name, ctx);
+  }
+
+  async function bindPaletteItem(item) {
+    if (flowRunning) return;
+    flowRunning = true;
+    try {
+      if (item.binding) {
+        const b = item.binding;
+        const key = await captureHotkey(b.name, { scope: b.scope, triggerFor: () => b.trigger, exceptId: b.id });
+        if (!key) return;
+        const res = await putBinding({ ...b, hotkey: key.hotkey });
+        notify(res.ok ? `“${b.name}” is now [${keyText(key.hotkey, b.trigger)}]` : `Not saved: ${res.error}`);
+        return;
+      }
+      // A command works on every page. A plain (or shift+) key goes behind
+      // the leader so it can't take over a site's own keys; one with ctrl,
+      // alt or ⌘ works directly. Either can be changed later with leader e.
+      const c = item.command;
+      const key = await captureHotkey(c.label, {
+        scope: ALL_PAGES,
+        triggerFor: (h) => (h.mods.some((m) => m !== "shift") ? "direct" : "leader"),
+        hint: "plain keys work after the leader",
+      });
+      if (!key) return;
+      const name = c.label[0].toLowerCase() + c.label.slice(1);
+      const res = await putBinding(makeBinding({ name, hotkey: key.hotkey, trigger: key.trigger, show: "layer", scope: ALL_PAGES, action: { type: "builtin", name: c.name } }));
+      notify(res.ok ? `Bound [${keyText(key.hotkey, key.trigger)}] to “${name}” on every page` : `Not saved: ${res.error}`);
+    } finally {
+      flowRunning = false;
+    }
+  }
+
+  // --- Click by hint ---
+  // Letters on everything clickable in view; typing one clicks it.
+
+  function clickByHint() {
+    if (keyTrap || flowRunning) return;
+    const h = showHints(collectHintTargets());
+    if (!h.count) {
+      h.destroy();
+      notify("Nothing to click in view");
+      return;
+    }
+    showDirections(directions, "Type a hint to click · Esc to cancel");
+    const stop = () => {
+      h.destroy();
+      keyTrap = null;
+      hintCancel = null;
+      syncForwarding();
+      hideDirections(directions);
+    };
+    keyTrap = (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return false;
+      if (isPlainEscape(e)) return stop();
+      if (e.key === "Backspace") return h.backspace();
+      const ch = e.key.length === 1 ? e.key.toLowerCase() : "";
+      if (!h.accepts(ch)) return;
+      const el = h.type(ch);
+      if (!el) return;
+      stop();
+      activateElement(el);
+    };
+    hintCancel = stop;
+    syncForwarding();
+  }
+
   // --- The layer ---
   // The leader key opens it; focus stays where it was. A bound key runs and
   // closes it; any other key is swallowed and it stays open. Escape, the
@@ -374,7 +497,7 @@ function initTopFrame() {
     syncForwarding();
   }
 
-  const ctx = { toggleBindingMode, editBindings, toggleBarHidden };
+  const ctx = { toggleBindingMode, editBindings, toggleBarHidden, openPalette: openCommandPalette, clickByHint, notify };
 
   // --- Keys ---
 
@@ -416,6 +539,14 @@ function initTopFrame() {
       return;
     }
     if (isModalOpen()) return;
+    if (isPaletteOpen()) {
+      // The palette handles its own keys; the leader closes it.
+      if (isLeaderKey(e)) {
+        swallow(e);
+        closePalette();
+      }
+      return;
+    }
     if (isTypingTarget(eventTarget(e)) && !e.ctrlKey && !e.metaKey && !e.altKey) return;
 
     if (isLeaderKey(e)) {
@@ -436,12 +567,17 @@ function initTopFrame() {
   document.addEventListener(
     "pointerdown",
     (e) => {
-      if (layerOpen && !isFromBindyUi(e)) setLayer(false);
+      if (isFromBindyUi(e)) return;
+      if (layerOpen) setLayer(false);
+      hintCancel?.();
     },
     true,
   );
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden) setLayer(false);
+    if (!document.hidden) return;
+    setLayer(false);
+    hintCancel?.();
+    closePalette();
   });
 
   function mount() {
@@ -482,7 +618,8 @@ function initTopFrame() {
     },
     // The browser-level leader shortcut (chrome.commands), via the worker.
     "bindy-leader": () => {
-      if (flowRunning || isModalOpen()) return;
+      if (isPaletteOpen()) return closePalette();
+      if (flowRunning || isModalOpen() || keyTrap) return;
       setLayer(!layerOpen);
     },
   });

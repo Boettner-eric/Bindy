@@ -40,7 +40,9 @@
   },
   "options_page": "settings.html",
   "permissions": [
-    "storage"
+    "storage",
+    "tabs",
+    "sessions"
   ],
   "web_accessible_resources": [
     {

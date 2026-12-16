@@ -138,3 +138,21 @@ export function showHints(targets) {
     },
   };
 }
+
+const TEXT_FIELDS = [
+  "textarea",
+  "[contenteditable='']",
+  "[contenteditable='true']",
+  ...["", "text", "search", "email", "url", "tel", "password", "number"].map((t) => (t ? `input[type='${t}' i]` : "input:not([type])")),
+].join(",");
+
+// The first text field in view that can be typed into, or null.
+export function firstTextField() {
+  for (const root of roots()) {
+    for (const el of root.querySelectorAll(TEXT_FIELDS)) {
+      if (el.disabled || el.readOnly) continue;
+      if (isShown(el, el.getBoundingClientRect())) return el;
+    }
+  }
+  return null;
+}

@@ -29,6 +29,7 @@ export const DEFAULT_BINDINGS = [
   builtin("editBinding", "edit", key("KeyE", "e")),
   builtin("toggleBarHidden", "hide bar", key("KeyH", "h")),
   builtin("openSettings", "settings", key("KeyS", "s")),
+  builtin("palette", "commands", key("KeyK", "k")),
 ];
 
 // Fields of a built-in the user may change.

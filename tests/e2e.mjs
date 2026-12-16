@@ -73,6 +73,8 @@ setTimeout(() => { const b = document.createElement('button'); b.id = 'ad'; b.te
   let n = 0; const t = setInterval(() => { document.body.appendChild(document.createElement('span')); b.className = 'x' + n; if (++n > 40) clearInterval(t); }, 10); }, 1000);
 </script></body>`);
 const AUTO_SCOPE = `127.0.0.1:${autoSrv.address().port}/`;
+const secondSrv = await serve(() => `<!doctype html><title>Bindy second tab</title><body><p>second</p></body>`);
+const SECOND = `http://127.0.0.1:${secondSrv.address().port}/`;
 
 // --- Launch Chromium with the extension.
 const udd = fs.mkdtempSync(path.join(outDir, "profile-"));
@@ -112,7 +114,7 @@ async function evaluate(s, expression) {
   if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
   return r.result.value;
 }
-const VK = { Escape: ["Escape", 27], Enter: ["Enter", 13] };
+const VK = { Escape: ["Escape", 27], Enter: ["Enter", 13], Tab: ["Tab", 9], Backspace: ["Backspace", 8], ArrowDown: ["ArrowDown", 40], ArrowUp: ["ArrowUp", 38] };
 async function key(s, k, modifiers = 0) {
   const [code, vk] = VK[k] || ["Key" + k.toUpperCase(), k.toUpperCase().charCodeAt(0)];
   const text = !VK[k] && !modifiers ? k : undefined;
@@ -247,13 +249,11 @@ try {
     // Settings open through the service worker: leader, s.
     await leader();
     await key(page, "s");
-    await shot(page, "settings-modal.png");
-    await key(page, "j"); await key(page, "j"); await key(page, "Enter");
     await sleep(800);
     const { targetInfos } = await send("Target.getTargets");
     const settingsTabs = targetInfos.filter((t) => t.type === "page" && t.url.endsWith("/settings.html")).length;
     check("leader, s → Open settings page opens the options page", settingsTabs === 1, `${settingsTabs} settings tabs`);
-    check("focus returns to the input after the modal closes", (await evaluate(page, "document.activeElement.id")) === "ti");
+    check("focus stays in the input", (await evaluate(page, "document.activeElement.id")) === "ti");
 
     // Quick bind across the frame boundary: leader b, click the iframe's
     // button, press z. The name comes from the button.
@@ -341,6 +341,102 @@ try {
     await key(page, "x");
     check("Tab opens the full flow, Escape leaves it", inWizard === t1 + 1 && (await evaluate(page, "topClicks")) === t1 + 2, `${inWizard}, ${await evaluate(page, "topClicks")}`);
 
+    // The command palette: leader k, type, then Enter to run or Tab to bind.
+    const stored = async () => Object.values((await evaluate(ext2, `chrome.storage.local.get("bindings")`)).bindings);
+    const palette = async (text, finalKey = "Enter", s = page) => {
+      await key(s, "f", 2);
+      await key(s, "k");
+      await send("Input.insertText", { text }, s);
+      await sleep(200);
+      if (finalKey) await key(s, finalKey);
+    };
+    await click(page, ti.x, ti.y);
+    const t2 = await evaluate(page, "topClicks");
+    await palette("top", null);
+    await shot(page, "palette.png");
+    await key(page, "Enter");
+    check("palette: Enter runs a binding on this page, then focus goes back", (await evaluate(page, "topClicks")) === t2 + 1 && (await evaluate(page, "document.activeElement.id")) === "ti");
+
+    await blankTop();
+    await palette("click hint");
+    await shot(page, "palette-hints.png");
+    await key(page, "s");
+    check("palette: Click an element by hint clicks the hinted element", (await evaluate(page, "topClicks")) === t2 + 2);
+
+    await blankTop();
+    await palette("focus text");
+    check("palette: Focus the first text field", (await evaluate(page, "document.activeElement.id")) === "ti");
+
+    await send("Browser.grantPermissions", { permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"], origin: new URL(TOP).origin });
+    await palette("copy url");
+    await sleep(300);
+    const copied = await evaluate(page, "navigator.clipboard.readText().catch((e) => 'error: ' + e.message)");
+    check("palette: Copy page URL", copied === TOP, copied);
+
+    // Tab binds a command. A plain key goes behind the leader, on every page.
+    await blankTop();
+    const pageTabId = await evaluate(ext2, `chrome.tabs.query({}).then((ts) => ts.find((t) => t.url.startsWith(${JSON.stringify(TOP)})).id)`);
+    await palette("zoom in", "Tab");
+    await key(page, "i");
+    await sleep(400);
+    const zoomBinding = (await stored()).find((b) => b.action.type === "builtin" && b.action.name === "zoomIn");
+    check("palette: Tab binds a plain key to a command, behind the leader, on every page",
+      zoomBinding?.trigger === "leader" && zoomBinding.scope === "/" && zoomBinding.hotkey.code === "KeyI" && zoomBinding.name === "zoom in", JSON.stringify(zoomBinding));
+    await leader();
+    await key(page, "i");
+    await sleep(400);
+    const zoomed = await evaluate(ext2, `chrome.tabs.getZoom(${pageTabId})`);
+    await palette("reset zoom");
+    await sleep(400);
+    const reset = await evaluate(ext2, `chrome.tabs.getZoom(${pageTabId})`);
+    check("the bound browser command runs (zoom 110%); the palette resets it", zoomed === 1.1 && reset === 1, `${zoomed} → ${reset}`);
+
+    // A key with a modifier is bound directly.
+    await palette("pin", "Tab");
+    await key(page, "p", 1); // alt+p
+    await sleep(400);
+    const pinBinding = (await stored()).find((b) => b.action.type === "builtin" && b.action.name === "togglePin");
+    await key(page, "p", 1);
+    await sleep(400);
+    const pinned = await evaluate(ext2, `chrome.tabs.get(${pageTabId}).then((t) => t.pinned)`);
+    await palette("pin");
+    await sleep(400);
+    const unpinned = await evaluate(ext2, `chrome.tabs.get(${pageTabId}).then((t) => !t.pinned)`);
+    check("a key with ctrl/alt is bound directly; pin by key, unpin from the palette", pinBinding?.trigger === "direct" && pinned && unpinned, `${pinBinding?.trigger} ${pinned} ${unpinned}`);
+
+    // New tab, then the tab switcher and last used tab.
+    const pageIds = new Set((await send("Target.getTargets")).targetInfos.filter((t) => t.type === "page").map((t) => t.targetId));
+    await palette("new tab");
+    await sleep(600);
+    const fresh = (await send("Target.getTargets")).targetInfos.filter((t) => t.type === "page" && !pageIds.has(t.targetId));
+    check("palette: New tab opens a tab", fresh.length === 1, fresh.map((t) => t.url).join(", "));
+    for (const t of fresh) await send("Target.closeTarget", { targetId: t.targetId });
+    // A background tab in the same window, then attach to it.
+    await evaluate(ext2, `chrome.tabs.get(${pageTabId}).then((t) => chrome.tabs.create({ windowId: t.windowId, url: ${JSON.stringify(SECOND)}, active: false }))`);
+    await sleep(800);
+    const secondTarget = (await send("Target.getTargets")).targetInfos.find((t) => t.type === "page" && t.url === SECOND);
+    const { sessionId: second } = await send("Target.attachToTarget", { targetId: secondTarget.targetId, flatten: true });
+    await send("Runtime.enable", {}, second);
+    await send("Emulation.setFocusEmulationEnabled", { enabled: true }, second);
+    // Headless tabs all report "visible", so ask the browser which is active.
+    const activeUrl = () => evaluate(ext2, `(async () => { const t = await chrome.tabs.get(${pageTabId});
+      return (await chrome.tabs.query({ windowId: t.windowId, active: true }))[0]?.url; })()`);
+    await evaluate(ext2, `chrome.tabs.update(${pageTabId}, { active: true })`);
+    await sleep(300);
+    const startUrl = await activeUrl();
+    await palette("bindy second", null);
+    await shot(page, "palette-tabs.png");
+    await key(page, "Enter");
+    await sleep(500);
+    const switchedTo = await activeUrl();
+    check("palette: lists open tabs and switches to one", startUrl === TOP && switchedTo === SECOND, `${startUrl} → ${switchedTo}`);
+    await palette("last used", "Enter", second);
+    await sleep(500);
+    const backTo = await activeUrl();
+    check("Last used tab goes back", backTo === TOP, backTo);
+
+    for (const b of [zoomBinding, pinBinding]) if (b) await evaluate(ext2, `chrome.runtime.sendMessage({ type: "bindy-store", op: "delete", id: ${JSON.stringify(b.id)} })`);
+
     // Auto click fires once when the element appears, despite later churn.
     const auto = await open(`http://${AUTO_SCOPE}`);
     await sleep(2500);
@@ -406,7 +502,7 @@ try {
   check("no uncaught errors in any page or extension script", errors.length === 0, errors.join(" | "));
 
   chrome.kill();
-  childSrv.close(); topSrv.close(); cspSrv.close(); autoSrv.close();
+  childSrv.close(); topSrv.close(); cspSrv.close(); autoSrv.close(); secondSrv.close();
   ws.close();
   await sleep(300);
   fs.rmSync(udd, { recursive: true, force: true });

@@ -1,6 +1,7 @@
 // The shape of a binding, and validation for writes. See docs/storage.md.
 
-import { isValidHotkey } from "./hotkey.js";
+import { COMMANDS, commandOf } from "./commands.js";
+import { formatHotkey, isValidHotkey } from "./hotkey.js";
 
 export const TRIGGERS = ["direct", "leader"];
 export const SHOWS = ["always", "layer"];
@@ -18,18 +19,10 @@ export function modeOf(b) {
   return MODES.find((m) => m.trigger === b.trigger && m.show === b.show) || MODES[0];
 }
 
-export const BUILTIN_NAMES = [
-  "leader",
-  "toggleBindingMode",
-  "editBinding",
-  "toggleBarHidden",
-  "openSettings",
-  "changeTheme",
-  "changeLayout",
-  "blur",
-];
+// "builtin" actions name a command (core/commands.js), or the leader.
+export const BUILTIN_NAMES = ["leader", ...COMMANDS.map((c) => c.name)];
 
-export const ACTION_TYPES = ["click", "toggle", "autoClick", "emulate", "scroll", "hint", "builtin"];
+export const ACTION_TYPES = ["click", "toggle", "autoClick", "emulate", "hint", "builtin"];
 
 const isStr = (v) => typeof v === "string" && v.length > 0;
 const optStr = (v) => v === undefined || v === null || isStr(v);
@@ -48,9 +41,6 @@ export function actionError(a) {
       return null;
     case "emulate":
       return isValidHotkey(a.hotkey) ? null : "emulate needs a key";
-    case "scroll":
-      if (a.to === "top" || a.to === "bottom") return null;
-      return Number.isFinite(a.dy) && a.dy !== 0 ? null : "scroll needs a distance";
     case "hint":
       return null;
     case "builtin":
@@ -130,8 +120,7 @@ export function convertAction(action, type) {
 
 // Short description of an action, for lists.
 export function actionLabel(a) {
-  if (a.type === "builtin") return a.name;
-  if (a.type === "emulate") return `emulate ${[...a.hotkey.mods, a.hotkey.key].join("+")}`;
-  if (a.type === "scroll") return a.to ? `scroll ${a.to}` : `scroll ${a.dy > 0 ? "down" : "up"}`;
+  if (a.type === "builtin") return commandOf(a.name)?.label || a.name;
+  if (a.type === "emulate") return `emulate ${formatHotkey(a.hotkey)}`;
   return a.type;
 }
