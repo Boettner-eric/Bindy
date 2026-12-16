@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { matchBindings, scopeMatches } from "../../src/core/scope.js";
+import { scopeMatches, scopeSpecificity, scopesOverlap } from "../../src/core/scope.js";
+import { bindingsForPage } from "../../src/core/storage.js";
 
 const cases = [
   ["/", "anything.com/x", true],
@@ -30,10 +31,26 @@ for (const [scope, url, want] of cases) {
   });
 }
 
-test("matchBindings keeps only matching scopes and tags each binding", () => {
-  const matched = matchBindings(
-    { "/": [{ hotkey: "a" }], "youtube.com/": [{ hotkey: "b" }], "evil.com/": [{ hotkey: "c" }] },
-    "youtube.com/watch",
-  );
-  assert.deepEqual(matched.map((b) => `${b.hotkey}@${b.scope}`), ["a@/", "b@youtube.com/"]);
+test("bindingsForPage keeps enabled bindings whose scope matches", () => {
+  const list = [
+    { name: "a", scope: "/", enabled: true },
+    { name: "b", scope: "youtube.com/", enabled: true },
+    { name: "c", scope: "evil.com/", enabled: true },
+    { name: "d", scope: "youtube.com/", enabled: false },
+  ];
+  assert.deepEqual(bindingsForPage(list, "youtube.com/watch").map((b) => b.name), ["a", "b"]);
+});
+
+test("scope overlap", () => {
+  assert.ok(scopesOverlap("/", "a.com/x"));
+  assert.ok(scopesOverlap("a.com/", "a.com/x/y"));
+  assert.ok(scopesOverlap("a.com/x/y", "a.com/x"));
+  assert.ok(!scopesOverlap("a.com/x", "a.com/xy"));
+  assert.ok(!scopesOverlap("a.com/", "b.com/"));
+});
+
+test("more specific scopes rank higher", () => {
+  assert.ok(scopeSpecificity("/") < scopeSpecificity("a.com/"));
+  assert.ok(scopeSpecificity("a.com/") < scopeSpecificity("a.com/watch"));
+  assert.ok(scopeSpecificity("a.com/watch") < scopeSpecificity("a.com/watch/123"));
 });

@@ -1,72 +1,56 @@
-// The options page: browse, edit and delete bindings by scope.
-import { DEFAULT_BINDINGS } from "../core/defaults.js";
-import { formatHotkey, isModifierKey } from "../core/hotkey.js";
-import { removeBinding, resetDefaultOverride, saveDefaultOverride, storageGet, storageSet } from "../core/storage.js";
-import { THEMES, resolveTheme } from "../core/themes.js";
+// The options page: browse, edit and delete bindings by scope. Changes go to
+// the service worker (see core/store.js), which applies them one at a time.
 
-const BINDING_TYPES = ["click", "autoClick", "emulate", "hint", "scroll", "blur", "toggleBindingMode", "toggleBarHidden", "editBinding", "focusBar", "changeTheme", "changeLayout", "openSettings"];
-
-const DEFAULT_NAMES = {
-  toggleBindingMode: "bind",
-  editBinding: "edit",
-  focusBar: "focus bar",
-  toggleBarHidden: "hide bar",
-  openSettings: "settings",
-  changeTheme: "change theme",
-  changeLayout: "change layout",
-  blur: "blur",
-  scroll: "scroll",
-  emulate: "emulate key",
-  hint: "hint",
-  autoClick: "auto click",
-};
-
-function bindingName(b) {
-  return b.name || DEFAULT_NAMES[b.type] || b.type || "";
-}
-const MODE_OPTIONS = ["pinned", "background", "focused"];
+import { originalDefault } from "../core/defaults.js";
+import { formatHotkey, hotkeyFromEvent, isModifierKey, sameHotkey } from "../core/hotkey.js";
+import { MODES, actionLabel, convertAction, convertibleTypes, modeOf } from "../core/schema.js";
+import { ALL_PAGES } from "../core/scope.js";
+import { deleteBinding, importBackup, loadBindings, onBindingsChange, putBinding, resetDefault, setDefault, storageGet, storageSet } from "../core/storage.js";
+import { resolveTheme } from "../core/themes.js";
 
 const BUILTIN_SCOPE = "__builtin__";
+
+const TYPE_LABELS = {
+  click: "click",
+  toggle: "toggle",
+  autoClick: "auto click",
+  emulate: "emulate key",
+  scroll: "scroll",
+  hint: "hint",
+  builtin: "built-in",
+};
+
+const state = {
+  bindings: [],
+  overrides: {},
+  defaults: [],
+  selectedScope: null,
+  editingId: null,
+  note: null, // { id, text } shown under the edit panel after a save
+};
+
+const $ = (id) => document.getElementById(id);
 
 function applyTheme(name) {
   const theme = resolveTheme(name);
   const el = document.documentElement;
-  if (theme.name === "Arc") {
-    el.classList.add("bindy-theme-arc");
-    for (const p of ["--bg","--bg-deep","--text","--muted","--accent","--accent-glow","--highlight"]) {
-      el.style.removeProperty(p);
-    }
-    return;
+  const vars = { "--bg": "bg", "--bg-deep": "bgDeep", "--text": "text", "--muted": "muted", "--accent": "accent", "--accent-glow": "accentGlow", "--highlight": "highlight" };
+  el.classList.toggle("bindy-theme-arc", theme.name === "Arc");
+  for (const [prop, key] of Object.entries(vars)) {
+    if (theme.name === "Arc") el.style.removeProperty(prop);
+    else el.style.setProperty(prop, theme[key]);
   }
-  el.classList.remove("bindy-theme-arc");
-  el.style.setProperty("--bg", theme.bg);
-  el.style.setProperty("--bg-deep", theme.bgDeep);
-  el.style.setProperty("--text", theme.text);
-  el.style.setProperty("--muted", theme.muted);
-  el.style.setProperty("--accent", theme.accent);
-  el.style.setProperty("--accent-glow", theme.accentGlow);
-  el.style.setProperty("--highlight", theme.highlight);
 }
 
-// --- State ---
-const state = {
-  bindings: {},
-  selectedScope: null,
-  editingBinding: null,
-};
-
 // --- Init ---
+
 async function init() {
-  const data = await storageGet({ bindings: {}, theme: "Skeletor", layout: "sidebar" });
-  state.bindings = data.bindings || {};
-
-  applyTheme(data.theme);
-
-  const themeSelect = document.getElementById("theme-select");
-  const layoutSelect = document.getElementById("layout-select");
-  themeSelect.value = data.theme;
-  layoutSelect.value = data.layout;
-
+  const prefs = await storageGet({ theme: "Skeletor", layout: "sidebar" });
+  applyTheme(prefs.theme);
+  const themeSelect = $("theme-select");
+  const layoutSelect = $("layout-select");
+  themeSelect.value = prefs.theme;
+  layoutSelect.value = prefs.layout;
   themeSelect.addEventListener("change", () => {
     storageSet({ theme: themeSelect.value });
     applyTheme(themeSelect.value);
@@ -75,142 +59,122 @@ async function init() {
 
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
-    if (changes.bindings) {
-      state.bindings = changes.bindings.newValue || {};
-      renderScopeList();
-      if (state.selectedScope !== null) {
-        if (state.selectedScope !== BUILTIN_SCOPE) {
-          const hasNonBuiltin = (state.bindings[state.selectedScope] || []).some(b => !b.builtin);
-          if (!hasNonBuiltin) {
-            state.selectedScope = sortedScopes().find(s => s !== BUILTIN_SCOPE) || BUILTIN_SCOPE;
-            closeEditPanel();
-          }
-        }
-        renderBindings();
-      }
-    }
     if (changes.theme) {
       themeSelect.value = changes.theme.newValue;
       applyTheme(changes.theme.newValue);
     }
-    if (changes.layout) {
-      layoutSelect.value = changes.layout.newValue;
-    }
+    if (changes.layout) layoutSelect.value = changes.layout.newValue;
   });
+
+  onBindingsChange(setState);
+  setUpBackup();
 
   document.addEventListener("click", (e) => {
-    if (!state.editingBinding) return;
-    if (!e.target.closest(".binding-row") && !e.target.closest("#edit-panel")) {
-      closeEditPanel();
-    }
+    if (!state.editingId) return;
+    if (!e.target.closest(".binding-row") && !e.target.closest("#edit-panel")) closeEditPanel();
   });
 
-  renderScopeList();
-  autoSelectScope();
-}
-
-function autoSelectScope() {
-  const scopes = sortedScopes();
-  const firstUser = scopes.find(s => s !== BUILTIN_SCOPE);
+  setState(await loadBindings());
+  const firstUser = sortedScopes().find((s) => s !== BUILTIN_SCOPE);
   selectScope(firstUser || BUILTIN_SCOPE);
 }
 
-function sortedScopes() {
-  const user = Object.keys(state.bindings)
-    .filter(scope => (state.bindings[scope] || []).some(b => !b.builtin))
-    .sort((a, b) => {
-      if (a === "/") return -1;
-      if (b === "/") return 1;
-      return a.localeCompare(b);
-    });
-  return [BUILTIN_SCOPE, ...user];
+function setState({ bindings, overrides, defaults }) {
+  Object.assign(state, { bindings, overrides, defaults });
+  if (state.selectedScope && state.selectedScope !== BUILTIN_SCOPE && !bindingsIn(state.selectedScope).length) {
+    state.selectedScope = sortedScopes().find((s) => s !== BUILTIN_SCOPE) || BUILTIN_SCOPE;
+  }
+  if (state.editingId && !findEditing()) state.editingId = null;
+  renderScopeList();
+  renderBindings();
+  renderEditPanel();
 }
 
-function effectiveDefaults() {
-  const overrides = {};
-  for (const b of state.bindings["/"] || []) {
-    if (b.builtin) overrides[b.type] = b;
-  }
-  return DEFAULT_BINDINGS.map(d => {
-    const o = overrides[d.type];
-    if (!o) return d;
-    return { ...d, ...o, hotkey: o.hotkey || d.hotkey };
-  });
+function bindingsIn(scope) {
+  if (scope === BUILTIN_SCOPE) return state.defaults;
+  return state.bindings.filter((b) => b.scope === scope);
+}
+
+function findEditing() {
+  return [...state.defaults, ...state.bindings].find((b) => b.id === state.editingId) || null;
 }
 
 // --- Scope list ---
-function renderScopeList() {
-  const list = document.getElementById("scope-list");
-  list.innerHTML = "";
-  const scopes = sortedScopes();
 
-  for (const scope of scopes) {
-    const count = scope === BUILTIN_SCOPE ? DEFAULT_BINDINGS.length : (state.bindings[scope] || []).filter(b => !b.builtin).length;
-    const item = document.createElement("div");
-    item.className = "scope-item" + (scope === state.selectedScope ? " scope-item--active" : "");
-
-    const label = document.createElement("span");
-    label.className = "scope-label";
-    label.textContent = scopeLabel(scope);
-
-    const badge = document.createElement("span");
-    badge.className = "scope-badge";
-    badge.textContent = count;
-
-    item.appendChild(label);
-    item.appendChild(badge);
-    item.addEventListener("click", () => selectScope(scope));
-    list.appendChild(item);
-  }
+function sortedScopes() {
+  const scopes = [...new Set(state.bindings.map((b) => b.scope))].sort((a, b) => {
+    if (a === ALL_PAGES) return -1;
+    if (b === ALL_PAGES) return 1;
+    return a.localeCompare(b);
+  });
+  return [BUILTIN_SCOPE, ...scopes];
 }
 
 function scopeLabel(scope) {
   if (scope === BUILTIN_SCOPE) return "Bindy Defaults";
-  if (scope === "/") return "All pages";
+  if (scope === ALL_PAGES) return "All pages";
   return scope;
 }
 
 function scopeHint(scope) {
   if (scope === BUILTIN_SCOPE) return "Default keybinds — active on every page";
-  if (scope === "/") return "Active on every page";
-  if (scope.endsWith("/")) return `Active on all paths under ${scope}`;
+  if (scope === ALL_PAGES) return "Active on every page";
   return `Active on ${scope} and the pages below it`;
+}
+
+function renderScopeList() {
+  const list = $("scope-list");
+  list.textContent = "";
+  for (const scope of sortedScopes()) {
+    const item = document.createElement("div");
+    item.className = "scope-item" + (scope === state.selectedScope ? " scope-item--active" : "");
+    const label = document.createElement("span");
+    label.className = "scope-label";
+    label.textContent = scopeLabel(scope);
+    const badge = document.createElement("span");
+    badge.className = "scope-badge";
+    badge.textContent = bindingsIn(scope).length;
+    item.append(label, badge);
+    item.addEventListener("click", () => selectScope(scope));
+    list.appendChild(item);
+  }
 }
 
 function selectScope(scope) {
   state.selectedScope = scope;
-  state.editingBinding = null;
+  state.editingId = null;
   renderScopeList();
   renderBindings();
-  closeEditPanel();
+  renderEditPanel();
 }
 
 // --- Bindings table ---
+
+function typeLabel(b) {
+  return b.action.type === "builtin" || b.action.type === "scroll" || b.action.type === "emulate"
+    ? actionLabel(b.action)
+    : TYPE_LABELS[b.action.type] || b.action.type;
+}
+
 function renderBindings() {
   const scope = state.selectedScope;
-  const placeholder = document.getElementById("bindings-placeholder");
-  const table = document.getElementById("bindings-table");
-  const titleEl = document.getElementById("scope-title");
-  const hintEl = document.getElementById("scope-hint");
-
+  const placeholder = $("bindings-placeholder");
+  const table = $("bindings-table");
   if (!scope) {
     placeholder.textContent = "Select a page from the sidebar";
     placeholder.style.display = "";
     table.style.display = "none";
-    titleEl.textContent = "Select a page";
-    hintEl.textContent = "";
+    $("scope-title").textContent = "Select a page";
+    $("scope-hint").textContent = "";
     return;
   }
 
   const isBuiltin = scope === BUILTIN_SCOPE;
-  const bindings = isBuiltin
-    ? effectiveDefaults()
-    : (state.bindings[scope] || []).filter(b => !b.builtin);
-  titleEl.textContent = scopeLabel(scope);
-  hintEl.textContent = scopeHint(scope);
-
-  const tbody = document.getElementById("bindings-body");
-  tbody.innerHTML = "";
+  const bindings = bindingsIn(scope);
+  $("scope-title").textContent = scopeLabel(scope);
+  $("scope-hint").textContent = scopeHint(scope);
+  const tbody = $("bindings-body");
+  tbody.textContent = "";
 
   if (!bindings.length) {
     placeholder.textContent = "No bindings for this scope";
@@ -218,262 +182,302 @@ function renderBindings() {
     table.style.display = "none";
     return;
   }
-
   placeholder.style.display = "none";
   table.style.display = "";
 
   for (const b of bindings) {
     const row = tbody.insertRow();
     row.className = "binding-row";
-
-    const isEditing = isBuiltin
-      ? state.editingBinding?.type === b.type && state.editingBinding?.scope === BUILTIN_SCOPE
-      : state.editingBinding?.hotkey === b.hotkey && state.editingBinding?.scope === scope;
-    if (isEditing) row.classList.add("binding-row--active");
+    row.dataset.id = b.id;
+    if (b.id === state.editingId) row.classList.add("binding-row--active");
+    if (!b.enabled) row.classList.add("binding-row--disabled");
 
     const hotkeyTd = row.insertCell();
     hotkeyTd.className = "col-hotkey";
     const chip = document.createElement("span");
     chip.className = "hotkey-chip";
-    chip.textContent = b.hotkey;
+    chip.textContent = formatHotkey(b.hotkey);
     hotkeyTd.appendChild(chip);
 
     const nameTd = row.insertCell();
     nameTd.className = "col-name";
-    nameTd.textContent = bindingName(b);
+    nameTd.textContent = b.name;
+    if (b.problem) {
+      const flag = document.createElement("span");
+      flag.className = "problem-flag";
+      flag.textContent = "!";
+      flag.title = b.problem;
+      nameTd.appendChild(flag);
+    }
 
-    const typeTd = row.insertCell();
-    typeTd.className = "col-type";
-    typeTd.textContent = b.type || "click";
-
-    const modeTd = row.insertCell();
-    modeTd.className = "col-mode";
-    modeTd.textContent = b.mode || "";
-
-    const scopeTd = row.insertCell();
-    scopeTd.className = "col-scope";
-    scopeTd.textContent = isBuiltin ? "all pages" : (b.scope || scope);
+    row.insertCell().textContent = typeLabel(b);
+    row.cells[2].className = "col-type";
+    row.insertCell().textContent = modeOf(b).label.toLowerCase();
+    row.cells[3].className = "col-mode";
+    row.insertCell().textContent = isBuiltin ? "all pages" : b.scope;
+    row.cells[4].className = "col-scope";
 
     const delTd = row.insertCell();
     delTd.className = "col-del";
-
-    if (isBuiltin) {
-      row.addEventListener("click", () => openEditPanel(b, BUILTIN_SCOPE));
-    } else {
+    if (!isBuiltin) {
       const delBtn = document.createElement("button");
       delBtn.className = "del-btn";
       delBtn.textContent = "×";
       delBtn.title = "Delete";
-      delBtn.addEventListener("click", async (e) => {
+      delBtn.addEventListener("click", (e) => {
         e.stopPropagation();
-        await removeBinding(scope, b.hotkey);
-        if (state.editingBinding?.hotkey === b.hotkey) closeEditPanel();
+        deleteBinding(b.id);
       });
       delTd.appendChild(delBtn);
-      row.addEventListener("click", () => openEditPanel(b, scope));
     }
+    row.addEventListener("click", () => openEditPanel(b.id));
   }
 }
 
 // --- Edit panel ---
-function openEditPanel(binding, scope) {
-  state.editingBinding = { ...binding, scope };
+
+function openEditPanel(id) {
+  state.editingId = id;
+  state.note = null;
   renderBindings();
+  renderEditPanel();
+}
 
-  const panel = document.getElementById("edit-panel");
-  const body = document.getElementById("edit-panel-body");
+function closeEditPanel() {
+  state.editingId = null;
+  state.note = null;
+  renderBindings();
+  renderEditPanel();
+}
+
+function conflictNote(res) {
+  if (!res?.ok) return `Not saved: ${res?.error || "unknown error"}`;
+  if (!res.conflicts?.length) return null;
+  const names = res.conflicts.map((c) => `"${c.name}" (${scopeLabel(c.scope)})`).join(", ");
+  return `Also bound: ${names}. On pages where both apply, the more specific scope wins.`;
+}
+
+function renderEditPanel() {
+  const panel = $("edit-panel");
+  const body = $("edit-panel-body");
+  // Don't rebuild while the user is typing in a field of this panel.
+  if (panel.contains(document.activeElement) && document.activeElement.tagName === "INPUT" && panel.dataset.id === state.editingId) {
+    return;
+  }
+  const b = findEditing();
+  body.textContent = "";
+  panel.dataset.id = b ? b.id : "";
+  if (!b) {
+    panel.style.display = "none";
+    return;
+  }
   panel.style.display = "";
-  body.innerHTML = "";
 
-  const isBuiltinScope = scope === BUILTIN_SCOPE;
-
+  const isBuiltin = !!b.builtin;
   async function save(patch) {
-    if (isBuiltinScope) {
-      await saveDefaultOverride(binding.type, patch);
-    } else {
-      await patchBinding(scope, binding.hotkey, patch);
-    }
+    let res;
+    if (isBuiltin) res = await setDefault(b.action.name, patch);
+    // Start from the stored binding: an earlier field may have changed it.
+    else res = await putBinding({ ...(findEditing() || b), ...patch });
+    state.note = { id: b.id, text: conflictNote(res) };
+    renderEditPanel();
   }
 
-  // Name field
-  body.appendChild(makeField("Name", () => {
-    const input = document.createElement("input");
-    input.type = "text";
-    input.value = bindingName(binding);
-    input.addEventListener("change", async () => {
-      await save({ name: input.value.trim() || binding.name });
-    });
-    return input;
-  }));
+  if (b.problem) {
+    const p = document.createElement("div");
+    p.className = "problem-note";
+    p.textContent = b.problem;
+    body.appendChild(p);
+  }
 
-  // Hotkey field
-  let currentHotkey = binding.hotkey;
-  body.appendChild(makeField("Hotkey", () => {
-    const capture = document.createElement("div");
-    capture.className = "hotkey-capture";
-    capture.textContent = currentHotkey;
-    capture.tabIndex = 0;
-
-    let capturing = false;
-
-    function startCapture() {
-      if (capturing) return;
-      capturing = true;
-      capture.classList.add("hotkey-capture--capturing");
-      capture.textContent = "press key…";
-
-      function onKey(e) {
-        e.preventDefault();
-        e.stopPropagation();
-        if (isModifierKey(e.key)) return;
-        if (e.key === "Escape") {
-          capture.textContent = currentHotkey;
-          capture.classList.remove("hotkey-capture--capturing");
-          capturing = false;
-          document.removeEventListener("keydown", onKey, true);
-          return;
-        }
-        const hotkey = formatHotkey(e);
-        document.removeEventListener("keydown", onKey, true);
-        capture.classList.remove("hotkey-capture--capturing");
-        capturing = false;
-        currentHotkey = hotkey;
-        capture.textContent = hotkey;
-        save({ hotkey });
-        binding = { ...binding, hotkey };
-        state.editingBinding = { ...state.editingBinding, hotkey };
-      }
-
-      document.addEventListener("keydown", onKey, true);
-    }
-
-    capture.addEventListener("click", startCapture);
-    capture.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); startCapture(); } });
-    return capture;
-  }, "Click to capture a new key"));
-
-  // Type field — not shown for builtin scope (type is fixed)
-  if (!isBuiltinScope) {
-    body.appendChild(makeField("Type", () => {
-      const sel = document.createElement("select");
-      for (const t of BINDING_TYPES) {
-        const opt = document.createElement("option");
-        opt.value = t;
-        opt.textContent = t;
-        if (t === (binding.type || "click")) opt.selected = true;
-        sel.appendChild(opt);
-      }
-      sel.addEventListener("change", () => save({ type: sel.value }));
-      return sel;
+  if (!isBuiltin) {
+    body.appendChild(field("Name", () => {
+      const input = document.createElement("input");
+      input.type = "text";
+      input.value = b.name;
+      input.addEventListener("change", () => save({ name: input.value.trim() || b.name }));
+      return input;
     }));
   }
 
-  // Mode field
-  body.appendChild(makeField("Mode", () => {
+  body.appendChild(field("Hotkey", () => hotkeyCapture(b.hotkey, (hotkey) => save({ hotkey })), "Click, then press the new key"));
+
+  if (!isBuiltin) {
+    body.appendChild(field("Type", () => {
+      const sel = document.createElement("select");
+      for (const t of convertibleTypes(b.action)) {
+        const opt = new Option(TYPE_LABELS[t] || t, t, false, t === b.action.type);
+        sel.appendChild(opt);
+      }
+      sel.disabled = sel.options.length < 2;
+      sel.addEventListener("change", () => save({ action: convertAction(b.action, sel.value) }));
+      return sel;
+    }, "Other types need a new binding"));
+  }
+
+  body.appendChild(field("Mode", () => {
     const sel = document.createElement("select");
-    for (const m of MODE_OPTIONS) {
-      const opt = document.createElement("option");
-      opt.value = m;
-      opt.textContent = m;
-      if (m === binding.mode) opt.selected = true;
-      sel.appendChild(opt);
-    }
-    sel.addEventListener("change", () => save({ mode: sel.value }));
+    const current = modeOf(b);
+    MODES.forEach((m, i) => sel.appendChild(new Option(`${m.label} · ${m.hint}`, String(i), false, m === current)));
+    sel.addEventListener("change", () => {
+      const m = MODES[Number(sel.value)];
+      save({ trigger: m.trigger, show: m.show });
+    });
     return sel;
   }));
 
-  // Scope field — not shown for builtin scope (always global)
-  if (!isBuiltinScope) {
-    body.appendChild(makeField("Scope", () => {
+  if (!isBuiltin) {
+    body.appendChild(field("Scope", () => {
       const input = document.createElement("input");
       input.type = "text";
-      input.value = binding.scope || scope;
+      input.value = b.scope;
       input.addEventListener("change", async () => {
-        const newScope = input.value.trim();
-        if (!newScope || newScope === scope) return;
-        await moveBinding(scope, binding.hotkey, newScope);
-        state.editingBinding = { ...state.editingBinding, scope: newScope };
-        selectScope(newScope);
+        const scope = input.value.trim();
+        if (!scope || scope === b.scope) return;
+        await save({ scope });
+        selectScope(scope);
+        openEditPanel(b.id);
       });
       return input;
-    }, "URL prefix: host/path, host/, or /"));
+    }, "/ for every page, host/ for a site, or host/path"));
   }
 
-  // Action button
+  body.appendChild(field("Enabled", () => {
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = b.enabled;
+    box.addEventListener("change", () => save({ enabled: box.checked }));
+    return box;
+  }));
+
+  if (state.note?.id === b.id && state.note.text) {
+    const n = document.createElement("div");
+    n.className = "conflict-note";
+    n.textContent = state.note.text;
+    body.appendChild(n);
+  }
+
   const actions = document.createElement("div");
   actions.className = "edit-actions";
-
-  if (isBuiltinScope) {
-    const hasOverride = (state.bindings["/"] || []).some(b => b.builtin && b.type === binding.type);
-    if (hasOverride) {
-      const resetBtn = document.createElement("button");
-      resetBtn.className = "btn btn--danger";
-      resetBtn.textContent = "Reset to default";
-      resetBtn.addEventListener("click", async () => {
-        await resetDefaultOverride(binding.type);
-        closeEditPanel();
-      });
-      actions.appendChild(resetBtn);
+  if (isBuiltin) {
+    const original = originalDefault(b.action.name);
+    const overridden = state.overrides[b.action.name] && (
+      !sameHotkey(original.hotkey, b.hotkey) || original.trigger !== b.trigger || original.show !== b.show || original.enabled !== b.enabled
+    );
+    if (overridden) {
+      actions.appendChild(button(`Reset to ${formatHotkey(original.hotkey)}`, () => resetDefault(b.action.name)));
     }
   } else {
-    const delBtn = document.createElement("button");
-    delBtn.className = "btn btn--danger";
-    delBtn.textContent = "Delete binding";
-    delBtn.addEventListener("click", async () => {
-      await removeBinding(scope, binding.hotkey);
-      closeEditPanel();
-    });
-    actions.appendChild(delBtn);
+    actions.appendChild(button("Delete binding", () => deleteBinding(b.id)));
   }
-
   body.appendChild(actions);
 }
 
-function makeField(label, inputFn, hint) {
-  const field = document.createElement("div");
-  field.className = "field";
+// --- Backup ---
+
+function setUpBackup() {
+  const status = $("backup-status");
+  const fileInput = $("import-file");
+
+  $("export-btn").addEventListener("click", async () => {
+    const data = await storageGet({ schemaVersion: 2, bindingsV2: {}, defaultsV2: {}, theme: "Skeletor", layout: "sidebar" });
+    const blob = new Blob([JSON.stringify({ bindy: "backup", ...data }, null, 2)], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `bindy-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    status.textContent = `Exported ${Object.keys(data.bindingsV2).length} bindings`;
+  });
+
+  $("import-btn").addEventListener("click", () => fileInput.click());
+  fileInput.addEventListener("change", async () => {
+    const file = fileInput.files[0];
+    fileInput.value = "";
+    if (!file) return;
+    let data;
+    try {
+      data = JSON.parse(await file.text());
+    } catch {
+      status.textContent = "That file isn't valid JSON";
+      return;
+    }
+    const res = await importBackup(data);
+    if (!res.ok) {
+      status.textContent = `Not imported: ${res.error}`;
+      return;
+    }
+    const parts = [`Imported ${res.added} binding${res.added === 1 ? "" : "s"}`];
+    if (res.skipped) parts.push(`${res.skipped} already here`);
+    if (res.invalid) parts.push(`${res.invalid} unreadable`);
+    status.textContent = parts.join(" · ");
+  });
+}
+
+function hotkeyCapture(initial, onKey) {
+  const capture = document.createElement("div");
+  capture.className = "hotkey-capture";
+  capture.textContent = formatHotkey(initial);
+  capture.tabIndex = 0;
+  let capturing = false;
+
+  function stop(text) {
+    capturing = false;
+    capture.classList.remove("hotkey-capture--capturing");
+    capture.textContent = text;
+    document.removeEventListener("keydown", onKeydown, true);
+  }
+
+  function onKeydown(e) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (isModifierKey(e.key)) return;
+    if (e.key === "Escape" && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) return stop(formatHotkey(initial));
+    const hotkey = hotkeyFromEvent(e);
+    stop(formatHotkey(hotkey));
+    onKey(hotkey);
+  }
+
+  function start() {
+    if (capturing) return;
+    capturing = true;
+    capture.classList.add("hotkey-capture--capturing");
+    capture.textContent = "press key…";
+    document.addEventListener("keydown", onKeydown, true);
+  }
+
+  capture.addEventListener("click", start);
+  capture.addEventListener("keydown", (e) => {
+    if (!capturing && (e.key === "Enter" || e.key === " ")) {
+      e.preventDefault();
+      start();
+    }
+  });
+  return capture;
+}
+
+function button(text, onClick) {
+  const btn = document.createElement("button");
+  btn.className = "btn btn--danger";
+  btn.textContent = text;
+  btn.addEventListener("click", onClick);
+  return btn;
+}
+
+function field(label, inputFn, hint) {
+  const f = document.createElement("div");
+  f.className = "field";
   const lbl = document.createElement("div");
   lbl.className = "field-label";
   lbl.textContent = label;
-  field.appendChild(lbl);
-  field.appendChild(inputFn());
+  f.append(lbl, inputFn());
   if (hint) {
     const h = document.createElement("div");
     h.className = "field-hint";
     h.textContent = hint;
-    field.appendChild(h);
+    f.appendChild(h);
   }
-  return field;
-}
-
-function closeEditPanel() {
-  state.editingBinding = null;
-  document.getElementById("edit-panel").style.display = "none";
-  renderBindings();
-}
-
-// --- Storage mutations ---
-async function patchBinding(scope, hotkey, patch) {
-  const { bindings } = await storageGet({ bindings: {} });
-  const list = bindings[scope] || [];
-  const b = list.find(b => b.hotkey === hotkey);
-  if (!b) return;
-  Object.assign(b, patch);
-  await storageSet({ bindings });
-}
-
-async function moveBinding(oldScope, hotkey, newScope) {
-  const { bindings } = await storageGet({ bindings: {} });
-  const list = bindings[oldScope] || [];
-  const idx = list.findIndex(b => b.hotkey === hotkey);
-  if (idx === -1) return;
-  const [b] = list.splice(idx, 1);
-  if (!list.length) delete bindings[oldScope];
-  else bindings[oldScope] = list;
-  const newList = bindings[newScope] || [];
-  newList.push({ ...b, scope: newScope });
-  bindings[newScope] = newList;
-  await storageSet({ bindings });
+  return f;
 }
 
 init();

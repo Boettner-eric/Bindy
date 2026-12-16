@@ -1,3 +1,8 @@
+// The bar of hotkey chips.
+
+import { formatHotkey, hasMainModifier } from "../core/hotkey.js";
+import { MODES, modeOf } from "../core/schema.js";
+
 export function createBar() {
   const bar = document.createElement("div");
   bar.className = "bindy-bar";
@@ -12,60 +17,43 @@ export function createFocusTrap() {
   return trap;
 }
 
-export const MODE_ORDER = { pinned: 0, focused: 1, background: 2 };
-
-export function hasMainModifier(hotkey) {
-  return /^(ctrl|cmd|meta)\+/.test(hotkey);
+function sortBindings(bindings) {
+  const rank = (b) => MODES.indexOf(modeOf(b));
+  return [...bindings].sort(
+    (a, b) =>
+      rank(a) - rank(b) ||
+      hasMainModifier(a.hotkey) - hasMainModifier(b.hotkey) ||
+      formatHotkey(a.hotkey).localeCompare(formatHotkey(b.hotkey)),
+  );
 }
 
-export function sortBindings(bindings) {
-  return [...bindings].sort((a, b) => {
-    const modeA = MODE_ORDER[a.mode] ?? 1;
-    const modeB = MODE_ORDER[b.mode] ?? 1;
-    if (modeA !== modeB) return modeA - modeB;
-    const modA = hasMainModifier(a.hotkey) ? 1 : 0;
-    const modB = hasMainModifier(b.hotkey) ? 1 : 0;
-    if (modA !== modB) return modA - modB;
-    return a.hotkey.localeCompare(b.hotkey);
-  });
-}
-
-export function renderBar(bar, defaults, bindingsForPage) {
+// Bindings shown "always" come first; "layer" ones follow a separator and
+// appear only while the bar is focused.
+export function renderBar(bar, bindings) {
   bar.textContent = "";
-
-  const all = sortBindings([
-    ...(defaults || []).map((b) => ({ ...b, isDefault: true })),
-    ...(bindingsForPage || []),
-  ]);
-
-  const pinned = all.filter((b) => b.mode === "pinned");
-  const unpinned = all.filter((b) => b.mode !== "pinned");
-
-  for (const b of pinned) {
-    bar.appendChild(makeChip(b));
-  }
-
-  if (unpinned.length > 0) {
+  const all = sortBindings(bindings);
+  const always = all.filter((b) => b.show === "always");
+  const layer = all.filter((b) => b.show !== "always");
+  for (const b of always) bar.appendChild(makeChip(b));
+  if (layer.length) {
     const sep = document.createElement("span");
     sep.className = "bindy-chip-sep";
     sep.setAttribute("aria-hidden", "true");
     bar.appendChild(sep);
-
-    for (const b of unpinned) {
-      bar.appendChild(makeChip(b));
-    }
+    for (const b of layer) bar.appendChild(makeChip(b));
   }
 }
 
-export function makeChip(b) {
+function makeChip(b) {
   const chip = document.createElement("span");
-  let cls = "bindy-chip";
-  if (b.isDefault) cls += " bindy-chip--default";
-  if (b.mode === "focused") cls += " bindy-chip--focused";
-  if (b.mode !== "pinned") cls += " bindy-chip--unpinned";
-  if (b.type === "autoClick") cls += b.autoActive ? " bindy-chip--auto-on" : " bindy-chip--auto-off";
-  chip.className = cls;
-  chip.textContent = b.name ? `[${b.hotkey}] ${b.name}` : `[${b.hotkey}]`;
+  const cls = ["bindy-chip"];
+  if (b.builtin) cls.push("bindy-chip--default");
+  if (b.trigger === "leader") cls.push("bindy-chip--focused");
+  if (b.show !== "always") cls.push("bindy-chip--unpinned");
+  if (b.action.type === "autoClick") cls.push(b.action.active ? "bindy-chip--auto-on" : "bindy-chip--auto-off");
+  chip.className = cls.join(" ");
+  const key = formatHotkey(b.hotkey);
+  chip.textContent = b.name ? `[${key}] ${b.name}` : `[${key}]`;
   return chip;
 }
 

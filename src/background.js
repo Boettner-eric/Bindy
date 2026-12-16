@@ -1,9 +1,20 @@
-// Bindy's service worker: the only channel between the frames of a tab.
+// Bindy's service worker.
 //
-// Content scripts in different frames can't message each other directly, and
-// page scripts can't reach chrome.runtime at all, so nothing relayed here can
-// be forged or read by a website. Child frames may only talk to the top frame;
-// only the top frame may tell child frames to act.
+// It is the only channel between the frames of a tab. Content scripts in
+// different frames can't message each other directly, and page scripts can't
+// reach chrome.runtime at all, so nothing relayed here can be forged or read
+// by a website. Child frames may only talk to the top frame; only the top
+// frame may tell child frames to act.
+//
+// It is also the only writer of bindings (see core/store.js).
+
+import { createStore } from "./core/store.js";
+
+const store = createStore(chrome.storage.local);
+
+chrome.runtime.onInstalled.addListener(() => {
+  store.migrate();
+});
 
 function toTopFrame(tabId, msg) {
   return chrome.tabs.sendMessage(tabId, msg, { frameId: 0 });
@@ -11,10 +22,18 @@ function toTopFrame(tabId, msg) {
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || typeof msg.type !== "string") return;
+  // Only Bindy's own content scripts and pages can reach this listener, but
+  // say so explicitly in case externally_connectable is ever added.
+  if (sender.id !== chrome.runtime.id) return;
 
   if (msg.type === "bindy-open-settings") {
     chrome.runtime.openOptionsPage();
     return;
+  }
+
+  if (msg.type === "bindy-store") {
+    store.apply(msg).then(sendResponse);
+    return true;
   }
 
   const tabId = sender.tab?.id;

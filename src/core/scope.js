@@ -1,35 +1,54 @@
-// pageUrl is host + pathname, e.g. "www.youtube.com/watch".
-// A scope is "/" (every page), or a host with an optional path:
+// A scope says where a binding works. It is "/" (every page) or a host with
+// an optional path, matched against the page's host + pathname:
 //   "youtube.com"        every page on exactly that host
 //   "youtube.com/"       the same
 //   "youtube.com/watch"  /watch and pages below it, but not /watch-later
 // Hosts must match exactly, so "bank.com" doesn't match "bank.com.evil.net".
-export function scopeMatches(scope, pageUrl) {
-  if (scope === "/") return true;
+// Hostless scopes ("/Users/me/notes.html") are for file:// pages.
+
+export const ALL_PAGES = "/";
+
+function parse(scope) {
   const clean = scope.trim().replace(/^[a-z][a-z0-9+.-]*:\/\//i, "");
   const slash = clean.indexOf("/");
-  const scopeHost = (slash === -1 ? clean : clean.slice(0, slash)).toLowerCase();
-  const scopePath = slash === -1 ? "/" : clean.slice(slash);
-
-  const pageSlash = pageUrl.indexOf("/");
-  const pageHost = (pageSlash === -1 ? pageUrl : pageUrl.slice(0, pageSlash)).toLowerCase();
-  const pagePath = pageSlash === -1 ? "/" : pageUrl.slice(pageSlash);
-
-  // Hostless scopes ("/Users/me/notes.html") are for file:// pages.
-  if (scopeHost !== pageHost) return false;
-  if (scopePath === "/" || scopePath === pagePath) return true;
-  const base = scopePath.endsWith("/") ? scopePath : scopePath + "/";
-  return pagePath.startsWith(base);
+  const host = (slash === -1 ? clean : clean.slice(0, slash)).toLowerCase();
+  const path = slash === -1 ? "/" : clean.slice(slash);
+  return { host, path };
 }
 
-export function matchBindings(bindings, pageUrl) {
-  const matched = [];
-  for (const scope in bindings) {
-    if (scopeMatches(scope, pageUrl)) {
-      for (const b of bindings[scope]) {
-        matched.push({ ...b, scope });
-      }
-    }
-  }
-  return matched;
+// Is `path` equal to `base`, or below it?
+function pathWithin(path, base) {
+  if (base === "/" || base === path) return true;
+  const prefix = base.endsWith("/") ? base : base + "/";
+  return path.startsWith(prefix);
+}
+
+export function scopeMatches(scope, pageUrl) {
+  if (scope === ALL_PAGES) return true;
+  const s = parse(scope);
+  const p = parse(pageUrl);
+  return s.host === p.host && pathWithin(p.path, s.path);
+}
+
+// Could some page be inside both scopes?
+export function scopesOverlap(a, b) {
+  if (a === ALL_PAGES || b === ALL_PAGES) return true;
+  const x = parse(a);
+  const y = parse(b);
+  return x.host === y.host && (pathWithin(x.path, y.path) || pathWithin(y.path, x.path));
+}
+
+// Higher is more specific: all pages < a site < deeper paths.
+export function scopeSpecificity(scope) {
+  if (scope === ALL_PAGES) return 0;
+  const { path } = parse(scope);
+  return 1 + path.split("/").filter(Boolean).length;
+}
+
+export function pageUrlOf(location) {
+  return `${location.host}${location.pathname}`;
+}
+
+export function siteScopeOf(location) {
+  return `${location.host}/`;
 }

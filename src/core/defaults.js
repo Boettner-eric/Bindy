@@ -1,57 +1,54 @@
-// Bindy's built-in bindings, and how user overrides apply to them.
+// Bindy's built-in bindings, and how the user's changes to them apply.
+// Overrides are stored per built-in name in `defaultsV2`.
+
+import { formatHotkey } from "./hotkey.js";
+
+const ctrl = (code, key) => ({ code, mods: ["ctrl"], key });
+
+function builtin(name, label, hotkey) {
+  return {
+    id: `default:${name}`,
+    name: label,
+    hotkey,
+    trigger: "direct",
+    show: "always",
+    scope: "/",
+    action: { type: "builtin", name },
+    enabled: true,
+    builtin: true,
+  };
+}
 
 export const DEFAULT_BINDINGS = [
-  {
-    hotkey: "ctrl+b",
-    type: "toggleBindingMode",
-    name: "bind",
-    builtin: true,
-    mode: "pinned",
-  },
-  {
-    hotkey: "ctrl+e",
-    type: "editBinding",
-    name: "edit",
-    builtin: true,
-    mode: "pinned",
-  },
-  {
-    hotkey: "ctrl+f",
-    type: "focusBar",
-    name: "focus bar",
-    builtin: true,
-    mode: "pinned",
-  },
-  {
-    hotkey: "ctrl+h",
-    type: "toggleBarHidden",
-    name: "hide bar",
-    builtin: true,
-    mode: "pinned",
-  },
-  {
-    hotkey: "ctrl+s",
-    type: "openSettings",
-    name: "settings",
-    builtin: true,
-    mode: "pinned",
-  },
+  builtin("toggleBindingMode", "bind", ctrl("KeyB", "b")),
+  builtin("editBinding", "edit", ctrl("KeyE", "e")),
+  builtin("focusBar", "focus bar", ctrl("KeyF", "f")),
+  builtin("toggleBarHidden", "hide bar", ctrl("KeyH", "h")),
+  builtin("openSettings", "settings", ctrl("KeyS", "s")),
 ];
 
-export function splitBindings(allBindings) {
-  const overrides = {};
-  const userBindings = [];
-  for (const b of allBindings) {
-    if (b.builtin) {
-      overrides[b.type] = b;
-    } else {
-      userBindings.push(b);
-    }
-  }
-  const defaults = DEFAULT_BINDINGS.map((b) => {
-    const o = overrides[b.type];
-    if (!o) return b;
-    return { ...b, ...o, hotkey: o.hotkey || b.hotkey };
+// Fields of a built-in the user may change.
+export const OVERRIDABLE = ["hotkey", "trigger", "show", "enabled"];
+
+export function defaultNameOf(b) {
+  return b.action.name;
+}
+
+export function effectiveDefaults(overrides = {}) {
+  return DEFAULT_BINDINGS.map((d) => {
+    const o = overrides[d.action.name];
+    if (!o) return d;
+    const merged = { ...d };
+    for (const k of OVERRIDABLE) if (o[k] !== undefined) merged[k] = o[k];
+    return merged;
   });
-  return { defaults, userBindings };
+}
+
+export function originalDefault(name) {
+  return DEFAULT_BINDINGS.find((d) => d.action.name === name) || null;
+}
+
+export function originalHotkeyLabel(name) {
+  const d = originalDefault(name);
+  return d ? formatHotkey(d.hotkey) : "";
 }

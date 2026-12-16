@@ -1,55 +1,60 @@
-import { matchBindings } from "./scope.js";
+// Reading Bindy's settings, and asking the service worker to change bindings.
+// Reads go straight to chrome.storage; binding writes go through the worker
+// (see store.js) so they're applied one at a time.
+
+import { effectiveDefaults } from "./defaults.js";
+import { SCHEMA_VERSION } from "./schema.js";
+import { scopeMatches } from "./scope.js";
 
 export function storageGet(defaults) {
-  return new Promise((resolve) => {
-    chrome.storage.local.get(defaults, resolve);
-  });
+  return chrome.storage.local.get(defaults);
 }
 
 export function storageSet(data) {
-  return new Promise((resolve) => {
-    chrome.storage.local.set(data, resolve);
-  });
+  return chrome.storage.local.set(data);
 }
 
-export async function getBindings(pageUrl) {
-  const { bindings } = await storageGet({ bindings: {} });
-  return matchBindings(bindings, pageUrl);
+export async function sendStoreOp(op) {
+  try {
+    const res = await chrome.runtime.sendMessage({ type: "bindy-store", ...op });
+    return res || { ok: false, error: "no response" };
+  } catch (err) {
+    return { ok: false, error: String(err?.message || err) };
+  }
 }
 
-export async function addBinding(scope, binding) {
-  const { bindings } = await storageGet({ bindings: {} });
-  const list = bindings[scope] || [];
-  list.push(binding);
-  bindings[scope] = list;
-  await storageSet({ bindings });
+export const putBinding = (binding) => sendStoreOp({ op: "put", binding });
+export const deleteBinding = (id) => sendStoreOp({ op: "delete", id });
+export const toggleAutoClick = (id) => sendStoreOp({ op: "toggleAuto", id });
+export const setDefault = (name, patch) => sendStoreOp({ op: "setDefault", name, patch });
+export const resetDefault = (name) => sendStoreOp({ op: "resetDefault", name });
+export const importBackup = (data) => sendStoreOp({ op: "import", data });
+
+// { bindings: [...], overrides: {...}, defaults: [...] }, migrating first if
+// this is the first read after an update.
+export async function loadBindings() {
+  let data = await storageGet({ schemaVersion: 1, bindingsV2: {}, defaultsV2: {} });
+  if (data.schemaVersion < SCHEMA_VERSION) {
+    await sendStoreOp({ op: "migrate" });
+    data = await storageGet({ schemaVersion: 1, bindingsV2: {}, defaultsV2: {} });
+  }
+  return toState(data);
+}
+
+function toState({ bindingsV2, defaultsV2 }) {
+  const bindings = Object.values(bindingsV2 || {}).sort((a, b) => (a.created || 0) - (b.created || 0));
+  return { bindings, overrides: defaultsV2 || {}, defaults: effectiveDefaults(defaultsV2 || {}) };
 }
 
 export function onBindingsChange(cb) {
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area !== "local" || !changes.bindings) return;
-    const pageUrl = `${window.location.host}${window.location.pathname}`;
-    cb(matchBindings(changes.bindings.newValue || {}, pageUrl));
+    if (area !== "local" || !(changes.bindingsV2 || changes.defaultsV2)) return;
+    storageGet({ bindingsV2: {}, defaultsV2: {} }).then((data) => cb(toState(data)));
   });
 }
 
-export async function removeBinding(scope, hotkey) {
-  const { bindings } = await storageGet({ bindings: {} });
-  const list = bindings[scope] || [];
-  bindings[scope] = list.filter((b) => b.hotkey !== hotkey);
-  if (bindings[scope].length === 0) delete bindings[scope];
-  await storageSet({ bindings });
-}
-
-export async function updateBinding(oldScope, oldHotkey, newScope, newBinding) {
-  const { bindings } = await storageGet({ bindings: {} });
-  const oldList = bindings[oldScope] || [];
-  bindings[oldScope] = oldList.filter((b) => b.hotkey !== oldHotkey);
-  if (bindings[oldScope].length === 0) delete bindings[oldScope];
-  const newList = bindings[newScope] || [];
-  newList.push(newBinding);
-  bindings[newScope] = newList;
-  await storageSet({ bindings });
+export function bindingsForPage(bindings, pageUrl) {
+  return bindings.filter((b) => b.enabled && scopeMatches(b.scope, pageUrl));
 }
 
 export async function getBarHidden() {
@@ -59,7 +64,7 @@ export async function getBarHidden() {
 
 export async function toggleBarHidden() {
   const { barHidden } = await storageGet({ barHidden: false });
-  chrome.storage.local.set({ barHidden: !barHidden });
+  await storageSet({ barHidden: !barHidden });
 }
 
 export function onBarHiddenChange(cb) {
@@ -67,25 +72,4 @@ export function onBarHiddenChange(cb) {
     if (area !== "local" || !changes.barHidden) return;
     cb(changes.barHidden.newValue);
   });
-}
-
-export async function saveDefaultOverride(type, overrides) {
-  const { bindings } = await storageGet({ bindings: {} });
-  const list = bindings["/"] || [];
-  const existing = list.find((b) => b.builtin && b.type === type);
-  if (existing) {
-    Object.assign(existing, overrides);
-  } else {
-    list.push({ type, builtin: true, ...overrides });
-  }
-  bindings["/"] = list;
-  await storageSet({ bindings });
-}
-
-export async function resetDefaultOverride(type) {
-  const { bindings } = await storageGet({ bindings: {} });
-  const list = bindings["/"] || [];
-  bindings["/"] = list.filter((b) => !(b.builtin && b.type === type));
-  if (bindings["/"].length === 0) delete bindings["/"];
-  await storageSet({ bindings });
 }

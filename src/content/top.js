@@ -1,17 +1,21 @@
-// @font-face rules don't work inside shadow roots, so the font is declared on
-// the page. Only the top frame shows UI, so only it needs the font.
-import { executeBinding, findMatchingBinding } from "./actions.js";
+// The top frame: the bar, hotkey matching, and the bind and edit flows.
+// Child frames only relay keys and clicks to it (see frames.js).
+
+import { executeBinding } from "./actions.js";
 import { createBar, createDirections, createFocusTrap, hideDirections, renderBar, setBarActive, setBarHidden, showDirections } from "./bar.js";
-import { broadcastHotkeys, findFrameElement, handleHelloAck, notifyIframesBindingMode, onWorkerMessage } from "./frames.js";
-import { activeModal, closeHotkeyModal, openEditModal, openElementModal, openTypePickerModal } from "./modal.js";
+import { editFlow, newBindingFlow } from "./flows.js";
+import { broadcastHotkeys, dispatchToIframe, findFrameElement, handleHelloAck, notifyIframesBindingMode, onWorkerMessage } from "./frames.js";
+import { closeModal, isModalOpen } from "./modal.js";
 import { activateElement, eventTarget, findInteractiveAncestor, getSelector, isTypingTarget, isVisible, safeQuery, shadowQuery } from "./selector.js";
 import { applyLayout, applyTheme } from "./theme.js";
 import { deepActiveElement, isFromBindyUi, mountUi, uiAccentColor } from "./ui.js";
-import { DEFAULT_BINDINGS, splitBindings } from "../core/defaults.js";
-import { isPlainEscape } from "../core/hotkey.js";
-import { addBinding, getBarHidden, getBindings, onBarHiddenChange, onBindingsChange, toggleBarHidden } from "../core/storage.js";
+import { hotkeyId, hotkeyMatches, isPlainEscape } from "../core/hotkey.js";
+import { pageUrlOf, scopeSpecificity } from "../core/scope.js";
+import { bindingsForPage, getBarHidden, loadBindings, onBarHiddenChange, onBindingsChange, toggleBarHidden } from "../core/storage.js";
 import { getLayout, getTheme, onLayoutChange, onThemeChange } from "../core/themes.js";
 
+// @font-face rules don't work inside shadow roots, so the font is declared on
+// the page. Only the top frame shows UI, so only it needs the font.
 function injectFontFace() {
   const fontStyle = document.createElement("style");
   fontStyle.textContent = `@font-face {
@@ -23,77 +27,104 @@ function injectFontFace() {
   (document.head || document.documentElement).appendChild(fontStyle);
 }
 
+const isFocusBar = (b) => b.action.type === "builtin" && b.action.name === "focusBar";
+
 function initTopFrame() {
-  let bindingMode = false;
-  let awaitingClick = null;
+  let state = { bindings: [], defaults: [] };
+  let pageBindings = []; // enabled user bindings for this page
+  let liveDefaults = []; // enabled built-ins
+  let flowRunning = false;
+  let pickRequest = null;
   let selectedElement = null;
-  let pageBindings = [];
-  let effectiveDefaults = [...DEFAULT_BINDINGS];
-  let barWasHidden = false;
   let previousFocus = null;
+  let notifyTimer = null;
   let autoObserver = null;
   const autoPresence = new Map();
   injectFontFace();
-  function getPagePath() {
-    return `${window.location.host}${window.location.pathname}`;
-  }
-
-  function handleNavigation() {
-    getBindings(getPagePath()).then(applyBindings);
-  }
-
-  if (window.navigation) {
-    window.navigation.addEventListener("navigatesuccess", handleNavigation);
-  } else {
-    window.addEventListener("popstate", handleNavigation);
-  }
 
   const bar = createBar();
   const directions = createDirections();
   const focusTrap = createFocusTrap();
 
+  // --- Bindings for this page ---
+
+  function applyState(next) {
+    state = next;
+    pageBindings = bindingsForPage(state.bindings, pageUrlOf(window.location));
+    liveDefaults = state.defaults.filter((d) => d.enabled);
+    renderBar(bar, [...liveDefaults, ...pageBindings]);
+    syncAutoObserver();
+    broadcastHotkeys(forwardableHotkeys());
+  }
+
+  // Ids of keys child frames should forward to us: everything that can fire
+  // while focus is outside the bar, plus Escape to cancel a pick.
+  function forwardableHotkeys() {
+    const live = [...liveDefaults, ...pageBindings].filter((b) => b.trigger === "direct" || isFocusBar(b));
+    return [...new Set([...live.map((b) => hotkeyId(b.hotkey)), "Escape"])];
+  }
+
+  // The binding a key press runs. With the bar focused (the layer), leader
+  // bindings come first; otherwise only direct ones fire. Then user bindings
+  // beat built-ins, and the most specific scope wins.
+  function findBinding(e, layerOpen) {
+    const usable = [...pageBindings, ...liveDefaults].filter(
+      (b) => hotkeyMatches(b.hotkey, e) && (b.trigger === "direct" || layerOpen || isFocusBar(b)),
+    );
+    usable.sort(
+      (a, b) =>
+        (layerOpen ? (b.trigger === "leader") - (a.trigger === "leader") : 0) ||
+        !!a.builtin - !!b.builtin ||
+        scopeSpecificity(b.scope) - scopeSpecificity(a.scope) ||
+        (a.created || 0) - (b.created || 0),
+    );
+    return usable[0] || null;
+  }
+
+  async function loadInitialState() {
+    const [loaded, hidden, theme, layout] = await Promise.all([loadBindings(), getBarHidden(), getTheme(), getLayout()]);
+    applyState(loaded);
+    setBarHidden(bar, hidden);
+    applyTheme(theme);
+    applyLayout(bar, layout);
+  }
+
+  loadInitialState();
+  onBindingsChange(applyState);
+  onBarHiddenChange((hidden) => setBarHidden(bar, hidden));
+  onThemeChange((theme) => applyTheme(theme));
+  onLayoutChange((layout) => applyLayout(bar, layout));
+
+  const onNavigate = () => applyState(state);
+  if (window.navigation) window.navigation.addEventListener("navigatesuccess", onNavigate);
+  else window.addEventListener("popstate", onNavigate);
+
+  // --- Auto click ---
+
   function syncAutoObserver() {
-    const active = pageBindings.filter((b) => b.type === "autoClick" && b.autoActive);
-
-    if (autoObserver) {
-      autoObserver.disconnect();
-      autoObserver = null;
+    const active = pageBindings.filter((b) => b.action.type === "autoClick" && b.action.active);
+    autoObserver?.disconnect();
+    autoObserver = null;
+    for (const id of autoPresence.keys()) {
+      if (!active.some((b) => b.id === id)) autoPresence.delete(id);
     }
-
-    for (const key of autoPresence.keys()) {
-      if (!active.some((b) => b.selector === key)) autoPresence.delete(key);
-    }
-
-    if (active.length === 0) return;
+    if (!active.length) return;
 
     const observerOpts = { childList: true, subtree: true, attributes: true };
     const observedRoots = new Set();
-
-    function observeRoot(root) {
+    const observeRoot = (root) => {
       if (observedRoots.has(root)) return;
       observedRoots.add(root);
       autoObserver.observe(root, observerOpts);
-    }
-
-    function getDocForBinding(b) {
-      if (!b.iframe) return document;
-      const frame = safeQuery(b.iframe);
-      return frame?.contentDocument || null;
-    }
-
-    function queryInDoc(selector, doc) {
-      if (!doc) return null;
-      return shadowQuery(selector, doc);
-    }
+    };
+    const docFor = (a) => (a.iframe ? safeQuery(a.iframe)?.contentDocument || null : document);
 
     function collectShadowRoots() {
-      for (const b of active) {
-        const parts = b.selector.split(" >>> ");
+      for (const { action: a } of active) {
+        const parts = a.selector.split(" >>> ");
         if (parts.length <= 1) continue;
-        const doc = getDocForBinding(b);
-        if (!doc) continue;
-        let root = doc;
-        for (let i = 0; i < parts.length - 1; i++) {
+        let root = docFor(a);
+        for (let i = 0; root && i < parts.length - 1; i++) {
           const host = root.querySelector(parts[i]);
           if (!host?.shadowRoot) break;
           observeRoot(host.shadowRoot);
@@ -105,13 +136,12 @@ function initTopFrame() {
     function checkAll() {
       collectShadowRoots();
       for (const b of active) {
-        const wasPresent = autoPresence.get(b.selector) ?? false;
-        const el = queryInDoc(b.selector, getDocForBinding(b));
-        if (!el) {
-          autoPresence.set(b.selector, false);
-        } else if (!wasPresent && isVisible(el)) {
+        const doc = docFor(b.action);
+        const el = doc ? shadowQuery(b.action.selector, doc) : null;
+        if (!el) autoPresence.set(b.id, false);
+        else if (!autoPresence.get(b.id) && isVisible(el)) {
           activateElement(el);
-          autoPresence.set(b.selector, true);
+          autoPresence.set(b.id, true);
         }
       }
     }
@@ -121,51 +151,13 @@ function initTopFrame() {
     checkAll();
   }
 
-  function applyBindings(allBindings) {
-    const split = splitBindings(allBindings);
-    effectiveDefaults = split.defaults;
-    pageBindings = split.userBindings;
-    renderBar(bar, effectiveDefaults, pageBindings);
-    syncAutoObserver();
-    broadcastHotkeys(forwardableHotkeys());
-  }
-
-  // Keys child frames should forward to us: everything that can fire while
-  // focus is outside the bar, plus Escape to leave bind mode.
-  function forwardableHotkeys() {
-    const live = [
-      ...filterByMode(effectiveDefaults, false),
-      ...filterByMode(pageBindings, false),
-    ];
-    return [...new Set([...live.map((b) => b.hotkey), "escape"])];
-  }
-
-  async function loadInitialState() {
-    const [allBindings, hidden, theme, layout] = await Promise.all([
-      getBindings(getPagePath()),
-      getBarHidden(),
-      getTheme(),
-      getLayout(),
-    ]);
-    applyBindings(allBindings);
-    setBarHidden(bar, hidden);
-    applyTheme(theme);
-    applyLayout(bar, layout);
-  }
-
-  loadInitialState();
-
-  onBarHiddenChange((hidden) => setBarHidden(bar, hidden));
-  onBindingsChange(applyBindings);
-  onThemeChange((theme) => applyTheme(theme));
-  onLayoutChange((layout) => applyLayout(bar, layout));
+  // --- Picking elements for a new binding ---
 
   function clearSelection() {
-    if (selectedElement) {
-      selectedElement.classList.remove("bindy-selected");
-      selectedElement.style.removeProperty("--bindy-accent");
-      selectedElement = null;
-    }
+    if (!selectedElement) return;
+    selectedElement.classList.remove("bindy-selected");
+    selectedElement.style.removeProperty("--bindy-accent");
+    selectedElement = null;
   }
 
   function markSelected(el) {
@@ -176,96 +168,81 @@ function initTopFrame() {
     el.classList.add("bindy-selected");
   }
 
-  function toggleBindingMode() {
-    bindingMode = !bindingMode;
-    notifyIframesBindingMode(bindingMode);
-    setBarActive(bar, bindingMode);
-    if (!bindingMode) {
-      awaitingClick = null;
-      clearSelection();
-      closeHotkeyModal();
-      hideDirections(directions);
-      renderBar(bar, effectiveDefaults, pageBindings);
-    } else {
-      startBindFlow();
-    }
-  }
-
-  async function startBindFlow() {
-    const result = await openTypePickerModal();
-    if (!result) {
-      if (bindingMode) toggleBindingMode();
-      return;
-    }
-
-    if (result.needsElement) {
-      awaitingClick = { bindingType: result.bindingType };
-      showDirections(directions, "Click an element · Esc to cancel");
-    } else {
-      await addBinding(result.scope, result);
-      if (bindingMode) toggleBindingMode();
-    }
-  }
-
-  async function completeElementPick(targetEl) {
-    const { bindingType } = awaitingClick;
-    awaitingClick = null;
-
-    const result = await openElementModal(targetEl, bindingType, getPagePath(), {
-      onNeedsAlt(onAltElement) {
-        awaitingClick = { onAltElement };
-        notifyIframesBindingMode(true);
-        showDirections(directions, "Click the alternate element");
-      },
+  // Resolves to { selector, iframe?, element? }, or null if cancelled.
+  function pickElement(text) {
+    finishPick(null);
+    return new Promise((resolve) => {
+      pickRequest = resolve;
+      notifyIframesBindingMode(true);
+      showDirections(directions, text);
     });
-    clearSelection();
-    if (result) await addBinding(result.scope, result);
-    if (bindingMode) toggleBindingMode();
   }
 
-  async function handleClick(e) {
-    if (!bindingMode || !awaitingClick) return;
+  function finishPick(value) {
+    const resolve = pickRequest;
+    if (!resolve) return;
+    pickRequest = null;
+    notifyIframesBindingMode(false);
+    hideDirections(directions);
+    resolve(value);
+  }
+
+  function handleClick(e) {
+    if (!pickRequest || !e.isTrusted) return;
     // Clicks on Bindy's own bar aren't picks.
     if (isFromBindyUi(e)) return;
     e.preventDefault();
     e.stopImmediatePropagation();
     const target = findInteractiveAncestor(eventTarget(e));
     if (!target) return;
-
-    if (awaitingClick.onAltElement) {
-      const { onAltElement } = awaitingClick;
-      awaitingClick = null;
-      markSelected(target);
-      showDirections(directions, "Alternate element captured");
-      onAltElement(target);
-      return;
-    }
-
     markSelected(target);
-    await completeElementPick(target);
+    finishPick({ selector: getSelector(target), element: target });
   }
 
   // A child frame picked an element. The service worker tells us which frame
   // it came from; find that frame's <iframe> element in this document.
   async function handleIframeElementPicked({ selector, frameId }) {
-    if (!bindingMode || !awaitingClick || typeof selector !== "string") return;
+    if (!pickRequest || typeof selector !== "string") return;
     const frame = await findFrameElement(frameId);
-    if (!frame || !bindingMode || !awaitingClick) return;
-    const iframeSelector = getSelector(frame);
-
-    if (awaitingClick.onAltElement) {
-      const { onAltElement } = awaitingClick;
-      awaitingClick = null;
-      showDirections(directions, "Alternate element captured");
-      onAltElement({ selector, iframeSelector });
-      return;
-    }
-
-    await completeElementPick({ selector, iframeSelector });
+    if (!frame || !pickRequest) return;
+    finishPick({ selector, iframe: getSelector(frame) });
   }
 
-  async function editBindings() {
-    await openEditModal(pageBindings, effectiveDefaults, DEFAULT_BINDINGS);
+  function activatePicked(el) {
+    if (el.element) activateElement(el.element);
+    else if (el.iframe) dispatchToIframe(el.iframe, el.selector, null);
+  }
+
+  function notify(text) {
+    showDirections(directions, text);
+    clearTimeout(notifyTimer);
+    notifyTimer = setTimeout(() => {
+      if (!pickRequest) hideDirections(directions);
+    }, 4000);
+  }
+
+  // --- Built-in actions ---
+
+  async function toggleBindingMode() {
+    if (flowRunning) {
+      finishPick(null);
+      closeModal();
+      return;
+    }
+    flowRunning = true;
+    setBarActive(bar, true);
+    try {
+      await newBindingFlow({ pickElement, activate: activatePicked, notify });
+    } finally {
+      flowRunning = false;
+      finishPick(null);
+      clearSelection();
+      setBarActive(bar, false);
+    }
+  }
+
+  function editBindings() {
+    editFlow({ bindings: pageBindings, defaults: liveDefaults, notify });
   }
 
   function focusBar() {
@@ -281,9 +258,7 @@ function initTopFrame() {
   function restorePreviousFocus() {
     const el = previousFocus;
     previousFocus = null;
-    if (el && el.isConnected) {
-      el.focus({ preventScroll: true });
-    }
+    if (el?.isConnected) el.focus({ preventScroll: true });
   }
 
   function doToggleBarHidden() {
@@ -296,21 +271,28 @@ function initTopFrame() {
 
   const ctx = { toggleBindingMode, editBindings, focusBar, toggleBarHidden: doToggleBarHidden };
 
-  function handleKeys(e) {
-    if (activeModal) return;
+  // --- Keys ---
 
-    if (bindingMode && awaitingClick && isPlainEscape(e)) {
-      e.preventDefault();
-      e.stopPropagation();
-      toggleBindingMode();
+  function handleKeys(e) {
+    // Keys Bindy emulates itself must not trigger bindings again.
+    if (e.isTrusted === false) return;
+
+    if (flowRunning) {
+      // While picking, Escape or the bind key again cancels.
+      if (isModalOpen()) return;
+      const m = findBinding(e, false);
+      if (isPlainEscape(e) || (m?.action.type === "builtin" && m.action.name === "toggleBindingMode")) {
+        e.preventDefault();
+        e.stopPropagation();
+        toggleBindingMode();
+      }
       return;
     }
-
+    if (isModalOpen()) return;
     if (isTypingTarget(eventTarget(e)) && !e.ctrlKey && !e.metaKey && !e.altKey) return;
 
-    const barFocused = deepActiveElement() === bar;
-
-    if (barFocused && isPlainEscape(e)) {
+    const layerOpen = deepActiveElement() === bar;
+    if (layerOpen && isPlainEscape(e)) {
       e.preventDefault();
       e.stopPropagation();
       bar.blur();
@@ -318,39 +300,18 @@ function initTopFrame() {
       return;
     }
 
-    // While in binding mode, disable all bindings
-    const candidates = bindingMode
-      ? []
-      : [
-          ...filterByMode(effectiveDefaults, barFocused),
-          ...filterByMode(pageBindings, barFocused),
-        ];
-
-    const match = findMatchingBinding(candidates, e);
-    if (!match) return;
-    if (executeBinding(match, ctx)) {
+    const match = findBinding(e, layerOpen);
+    if (match && executeBinding(match, ctx)) {
       e.preventDefault();
       e.stopPropagation();
     }
   }
 
-  function filterByMode(bindings, barFocused) {
-    return bindings.filter((b) => {
-      if (b.type === "focusBar") return true;
-      if (b.mode === "focused") return barFocused;
-      return true;
-    });
-  }
-
-  // Click bar to deliberately focus it (activates focused-mode bindings)
+  // Click the bar to focus it deliberately (opens the layer).
   bar.addEventListener("mousedown", () => {
-    if (deepActiveElement() !== bar) {
-      previousFocus = deepActiveElement();
-    }
+    if (deepActiveElement() !== bar) previousFocus = deepActiveElement();
   });
-  bar.addEventListener("click", () => {
-    bar.focus({ preventScroll: true });
-  });
+  bar.addEventListener("click", () => bar.focus({ preventScroll: true }));
 
   function mount() {
     if (!document.body) return;
@@ -358,7 +319,6 @@ function initTopFrame() {
     mountUi(directions);
     mountUi(focusTrap);
   }
-
   if (document.body) mount();
   else document.addEventListener("DOMContentLoaded", mount);
 
@@ -373,6 +333,7 @@ function initTopFrame() {
       if (typeof msg.key !== "string") return;
       handleKeys({
         key: msg.key,
+        code: typeof msg.code === "string" ? msg.code : "",
         ctrlKey: !!msg.ctrlKey,
         metaKey: !!msg.metaKey,
         shiftKey: !!msg.shiftKey,
@@ -391,7 +352,7 @@ function initTopFrame() {
   });
 
   // After cmd+tab, focus the invisible trap so keydown events reach the
-  // document without activating focused-mode bindings on the bar.
+  // document without opening the layer on the bar.
   window.addEventListener("focus", () => {
     const ae = document.activeElement;
     if (!ae || ae === document.body || ae === document.documentElement) {

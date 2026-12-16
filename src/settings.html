@@ -53,6 +53,31 @@
       overflow: hidden;
     }
 
+    .binding-row--disabled td { opacity: 0.45; }
+    .problem-flag {
+      display: inline-block;
+      margin-left: 8px;
+      padding: 0 6px;
+      border-radius: 3px;
+      background: var(--accent);
+      color: var(--bg-deep);
+      cursor: help;
+    }
+    .problem-note, .conflict-note {
+      border-left: 2px solid var(--accent);
+      padding: 6px 10px;
+      margin-bottom: 14px;
+      color: var(--text);
+      background: var(--bg-deep);
+      line-height: 1.5;
+    }
+    .conflict-note { margin: 4px 0 14px; }
+    .field input[type="checkbox"] { accent-color: var(--accent); width: 16px; height: 16px; }
+
+    .backup-row { display: flex; gap: 8px; }
+    .backup-row .btn { flex: 1; }
+    .backup-status { margin-top: 10px; color: var(--muted); line-height: 1.5; min-height: 1em; }
+
     /* Header */
     header {
       background: var(--bg-deep);
@@ -448,6 +473,16 @@
             <option value="sidebar">Sidebar</option>
           </select>
         </div>
+      </div>
+      <hr class="sidebar-divider">
+      <div class="sidebar-section">
+        <div class="sidebar-heading">Backup</div>
+        <div class="backup-row">
+          <button class="btn" id="export-btn">Export</button>
+          <button class="btn" id="import-btn">Import</button>
+          <input type="file" id="import-file" accept="application/json,.json" hidden>
+        </div>
+        <div class="backup-status" id="backup-status"></div>
       </div>
     </aside>
 

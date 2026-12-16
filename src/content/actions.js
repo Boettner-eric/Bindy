@@ -1,92 +1,75 @@
+// Running a binding's action.
+
 import { dispatchToIframe, sendToWorker } from "./frames.js";
-import { openListModal } from "./modal.js";
+import { pickFromList } from "./modal.js";
 import { activateElement, isVisible, safeQuery } from "./selector.js";
 import { deepActiveElement } from "./ui.js";
-import { formatHotkey, isModifierKey } from "../core/hotkey.js";
-import { updateBinding } from "../core/storage.js";
-import { LAYOUTS, setLayout, setTheme } from "../core/themes.js";
+import { eventInitForHotkey } from "../core/hotkey.js";
+import { toggleAutoClick } from "../core/storage.js";
+import { LAYOUTS, THEMES, setLayout, setTheme } from "../core/themes.js";
 
+// Click an element in this frame or a child frame. With an alternate, the
+// first visible one wins (a toggle's second element, or a fallback).
+function clickElement(a) {
+  const primaryFrame = a.iframe || null;
+  const altFrame = a.selectorAlt ? a.selectorAltIframe || null : null;
+
+  if (!a.selectorAlt || primaryFrame === altFrame) {
+    // Same frame: it can check visibility and fall back itself.
+    if (primaryFrame) return dispatchToIframe(primaryFrame, a.selector, a.selectorAlt || null);
+    const el = safeQuery(a.selector);
+    const alt = a.selectorAlt ? safeQuery(a.selectorAlt) : null;
+    const target = el && isVisible(el) ? el : alt && isVisible(alt) ? alt : el || alt;
+    if (!target) return false;
+    activateElement(target);
+    return true;
+  }
+
+  // The two elements are in different frames: each fires only if visible.
+  if (primaryFrame) dispatchToIframe(primaryFrame, a.selector, null);
+  else {
+    const el = safeQuery(a.selector);
+    if (el) activateElement(el);
+  }
+  if (altFrame) dispatchToIframe(altFrame, a.selectorAlt, null);
+  else {
+    const alt = safeQuery(a.selectorAlt);
+    if (alt && isVisible(alt)) activateElement(alt);
+  }
+  return true;
+}
+
+// Returns true if the key press was used (and should be swallowed).
 export function executeBinding(binding, ctx) {
-  const type = binding.type || "click";
-  switch (type) {
+  const a = binding.action;
+  switch (a.type) {
+    case "click":
     case "toggle":
-    case "click": {
-      const primaryIframe = binding.iframe || null;
-      const altIframe =
-        binding.selectorAlt && binding.selectorAltIframe
-          ? binding.selectorAltIframe
-          : null;
-      const crossContext = !!binding.selectorAlt && primaryIframe !== altIframe;
-
-      if (!crossContext) {
-        // Same context: let one frame handle primary + alt with fallback logic.
-        if (primaryIframe) {
-          return dispatchToIframe(
-            primaryIframe,
-            binding.selector,
-            binding.selectorAlt || null,
-          );
-        }
-        const el = safeQuery(binding.selector);
-        const alt = binding.selectorAlt ? safeQuery(binding.selectorAlt) : null;
-        const target = (el && isVisible(el)) ? el : (alt && isVisible(alt)) ? alt : el || alt;
-        if (!target) return false;
-        activateElement(target);
-        return true;
-      }
-
-      // Cross-context: primary and alt live in different frames.
-      // Dispatch to each independently; each fires only if its element is visible.
-      if (primaryIframe) {
-        dispatchToIframe(primaryIframe, binding.selector, null);
-      } else {
-        const el = safeQuery(binding.selector);
-        if (el) activateElement(el);
-      }
-      if (altIframe) {
-        dispatchToIframe(altIframe, binding.selectorAlt, null);
-      } else {
-        const alt = safeQuery(binding.selectorAlt);
-        if (alt && isVisible(alt)) activateElement(alt);
-      }
+      return clickElement(a);
+    case "autoClick":
+      toggleAutoClick(binding.id);
       return true;
-    }
     case "emulate": {
-      const parts = parseHotkey(binding.emulateKey);
-      const event = new KeyboardEvent("keydown", {
-        key: parts.key,
-        code: parts.code,
-        ctrlKey: parts.ctrl,
-        metaKey: parts.meta,
-        altKey: parts.alt,
-        shiftKey: parts.shift,
-        bubbles: true,
-        cancelable: true,
-      });
-      document.dispatchEvent(event);
-      return true;
-    }
-    case "autoClick": {
-      const updated = { ...binding, autoActive: !binding.autoActive };
-      delete updated.scope;
-      updateBinding(binding.scope, binding.hotkey, binding.scope, updated);
+      const target = deepActiveElement() || document.body;
+      target.dispatchEvent(new KeyboardEvent("keydown", { ...eventInitForHotkey(a.hotkey), bubbles: true, cancelable: true, composed: true }));
       return true;
     }
     case "hint":
-      // display but do nothing (don't skip default)
+      // Shown in the bar only; let the key do whatever it normally does.
       return false;
     case "scroll":
-      if (binding.to === "top") {
-        window.scrollTo({ top: 0, behavior: "smooth" });
-      } else if (binding.to === "bottom") {
-        window.scrollTo({
-          top: document.documentElement.scrollHeight,
-          behavior: "smooth",
-        });
-      } else {
-        window.scrollBy({ top: binding.dy, behavior: "smooth" });
-      }
+      if (a.to === "top") window.scrollTo({ top: 0, behavior: "smooth" });
+      else if (a.to === "bottom") window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "smooth" });
+      else window.scrollBy({ top: a.dy, behavior: "smooth" });
       return true;
+    case "builtin":
+      return runBuiltin(a.name, ctx);
+  }
+  return false;
+}
+
+function runBuiltin(name, ctx) {
+  switch (name) {
     case "toggleBindingMode":
       ctx.toggleBindingMode();
       return true;
@@ -115,45 +98,21 @@ export function executeBinding(binding, ctx) {
   return false;
 }
 
-export function openSettingsPicker() {
-  openListModal("Settings", ["Theme", "Layout", "Open settings page"], (i) => {
-    if (i === 0) openThemePicker();
-    else if (i === 1) openLayoutPicker();
-    // Opened by the service worker, so settings.html needn't be web-accessible.
-    else sendToWorker({ type: "bindy-open-settings" });
-  });
+export async function openSettingsPicker() {
+  const i = await pickFromList("Settings", ["Theme", "Layout", "Open settings page"]);
+  if (i === 0) openThemePicker();
+  else if (i === 1) openLayoutPicker();
+  // Opened by the service worker, so settings.html needn't be web-accessible.
+  else if (i === 2) sendToWorker({ type: "bindy-open-settings" });
 }
 
-export function openThemePicker() {
-  const allNames = [...THEMES.map((t) => t.name), "Arc"];
-  openListModal("Choose theme", allNames, (i) => {
-    setTheme(allNames[i]);
-  });
+export async function openThemePicker() {
+  const names = [...THEMES.map((t) => t.name), "Arc"];
+  const i = await pickFromList("Choose theme", names);
+  if (i !== null) setTheme(names[i]);
 }
 
-export function openLayoutPicker() {
-  const labels = ["Bottom bar", "Sidebar"];
-  openListModal("Choose layout", labels, (i) => {
-    setLayout(LAYOUTS[i]);
-  });
-}
-
-export function findMatchingBinding(bindings, e) {
-  if (isModifierKey(e.key)) return null;
-  const pressed = formatHotkey(e);
-  return bindings.find((b) => b.hotkey === pressed) || null;
-}
-
-// Parse a hotkey string like "ctrl+shift+k" back into component parts
-export function parseHotkey(hotkeyStr) {
-  const parts = hotkeyStr.split("+");
-  const key = parts[parts.length - 1];
-  return {
-    key,
-    code: `Key${key.toUpperCase()}`,
-    ctrl: parts.includes("ctrl"),
-    meta: parts.includes("meta"),
-    alt: parts.includes("alt"),
-    shift: parts.includes("shift"),
-  };
+export async function openLayoutPicker() {
+  const i = await pickFromList("Choose layout", ["Bottom bar", "Sidebar"]);
+  if (i !== null) setLayout(LAYOUTS[i]);
 }

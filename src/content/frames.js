@@ -7,7 +7,7 @@
 // a forged or intercepted hello does no harm: unknown tokens are ignored.
 
 import { activateElement, eventTarget, findInteractiveAncestor, getSelector, isTypingTarget, isVisible, safeQuery } from "./selector.js";
-import { formatHotkey, isModifierKey } from "../core/hotkey.js";
+import { eventIds, isModifierKey } from "../core/hotkey.js";
 
 export function sendToWorker(msg) {
   try {
@@ -45,8 +45,9 @@ export function initChildFrame() {
   // stores them by their <iframe> selector.
   const isDirectChild = window.parent === window.top;
   let picking = false;
-  // Hotkeys the top frame will act on. Other keys never leave this frame.
-  let hotkeys = new Set(["escape"]);
+  // Ids of hotkeys the top frame will act on (see hotkeyId). Other keys
+  // never leave this frame.
+  let hotkeys = new Set(["Escape"]);
 
   function handleBindClick(e) {
     const target = findInteractiveAncestor(eventTarget(e));
@@ -101,10 +102,11 @@ export function initChildFrame() {
     (e) => {
       if (isModifierKey(e.key)) return;
       if (isTypingTarget(eventTarget(e))) return;
-      if (!hotkeys.has(formatHotkey(e))) return;
+      if (!eventIds(e).some((id) => hotkeys.has(id))) return;
       sendToWorker({
         type: "bindy-key",
         key: e.key,
+        code: e.code,
         ctrlKey: e.ctrlKey,
         metaKey: e.metaKey,
         shiftKey: e.shiftKey,
