@@ -30,6 +30,41 @@ export function createRecentTabs(api, key = "recentTabs") {
   };
 }
 
+const NO_SPLIT = "this browser has no split view for extensions (needs Chromium 155 or newer)";
+const inSplit = (tab) => tab.splitViewId !== undefined && tab.splitViewId !== -1;
+export const canSplit = (api) => typeof api.tabs?.createSplit === "function";
+
+// Put another tab beside this one in a split view. The browser wants the
+// two side by side, in the same window and group, and pinned alike, so the
+// other tab is moved to the right of this one first.
+export async function splitWith(api, tabRef, otherId) {
+  if (!canSplit(api)) throw new Error(NO_SPLIT);
+  const tab = await api.tabs.get(tabRef.id);
+  let other = await api.tabs.get(otherId);
+  if (other.id === tab.id) throw new Error("pick another tab");
+  if (inSplit(tab) || inSplit(other)) throw new Error("one of the tabs is already in a split view");
+  if (!!tab.pinned !== !!other.pinned) throw new Error("a pinned tab can only be split with another pinned tab");
+  const sameWindow = other.windowId === tab.windowId;
+  if (!sameWindow || Math.abs(other.index - tab.index) !== 1) {
+    // Taking it out of the same window first shifts this tab left by one.
+    const index = sameWindow && other.index < tab.index ? tab.index : tab.index + 1;
+    await api.tabs.move(other.id, { windowId: tab.windowId, index });
+    other = await api.tabs.get(other.id);
+  }
+  const group = tab.groupId ?? -1;
+  if ((other.groupId ?? -1) !== group) {
+    if (group === -1) await api.tabs.ungroup(other.id);
+    else await api.tabs.group({ groupId: group, tabIds: [other.id] });
+  }
+  return api.tabs.createSplit([tab.id, other.id]);
+}
+
+async function splitOf(api, tabRef) {
+  const tab = await api.tabs.get(tabRef.id);
+  if (!inSplit(tab)) throw new Error("this tab isn't in a split view");
+  return tab;
+}
+
 export function createBrowserCommands(api, recent) {
   const tabsIn = (windowId) => api.tabs.query({ windowId });
   const activate = (tab) => (tab ? api.tabs.update(tab.id, { active: true }) : undefined);
@@ -99,6 +134,27 @@ export function createBrowserCommands(api, recent) {
         else seen.add(t.url);
       }
       return removeAll(extra);
+    },
+
+    async splitNewTab(tab) {
+      if (!canSplit(api)) throw new Error(NO_SPLIT);
+      if (inSplit(await api.tabs.get(tab.id))) throw new Error("this tab is already in a split view");
+      return api.tabs.create({ splitWithTabId: tab.id });
+    },
+    async splitRecentTab(tab) {
+      const id = await recent.previous(tab.windowId, tab.id);
+      if (id === null) throw new Error("no other tab used recently in this window");
+      return splitWith(api, tab, id);
+    },
+    async splitOtherSide(tabRef) {
+      const tab = await splitOf(api, tabRef);
+      const other = (await tabsIn(tab.windowId)).find((t) => t.splitViewId === tab.splitViewId && t.id !== tab.id);
+      return activate(other);
+    },
+    async unsplit(tabRef) {
+      const tab = await splitOf(api, tabRef);
+      if (typeof api.tabs.unsplit !== "function") throw new Error(NO_SPLIT);
+      return api.tabs.unsplit(tab.splitViewId);
     },
 
     newWindow: () => api.windows.create({}),

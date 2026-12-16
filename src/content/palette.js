@@ -5,9 +5,10 @@
 //   p.addItems(more);   // items that arrive later (the tab list)
 //   p.close();
 //
-// An item is { label, group, hotkey?, search?, bindable? }. Enter runs the
-// highlighted one, Tab binds it (when bindable). Both close the palette
-// first and put focus back where it was.
+// An item is { label, group, hotkey?, search?, bindable?, splittable? }.
+// Enter runs the highlighted one, Tab binds it (when bindable), Shift+Enter
+// splits it with this tab (when splittable). Each closes the palette first
+// and puts focus back where it was.
 
 import { deepActiveElement, mountUi } from "./ui.js";
 import { isPlainEscape } from "../core/hotkey.js";
@@ -53,7 +54,7 @@ function highlighted(label, positions) {
   return span;
 }
 
-export function openPalette({ items, onRun, onBind, placeholder = "Run a command, binding or tab…" }) {
+export function openPalette({ items, onRun, onBind, onSplit, placeholder = "Run a command, binding or tab…" }) {
   closePalette();
   const preFocus = deepActiveElement();
   let all = [...items];
@@ -77,7 +78,8 @@ export function openPalette({ items, onRun, onBind, placeholder = "Run a command
 
   function renderFooter() {
     const item = shown[active]?.item;
-    const parts = ["↑↓ to move", "Enter to run"];
+    const parts = ["↑↓ to move", item?.tab ? "Enter to switch" : "Enter to run"];
+    if (item?.splittable) parts.push("Shift+Enter to split with this tab");
     if (item?.bindable) parts.push(item.binding ? "Tab to change its key" : "Tab to bind a key");
     parts.push("Esc to close");
     footer.textContent = parts.join(" · ");
@@ -129,6 +131,9 @@ export function openPalette({ items, onRun, onBind, placeholder = "Run a command
     } else if (down || up) {
       e.preventDefault();
       if (shown.length) highlight((active + (down ? 1 : -1) + shown.length) % shown.length);
+    } else if (e.key === "Enter" && e.shiftKey) {
+      e.preventDefault();
+      if (shown[active]?.item.splittable) choose(active, onSplit);
     } else if (e.key === "Enter") {
       e.preventDefault();
       choose(active, onRun);

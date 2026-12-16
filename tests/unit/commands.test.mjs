@@ -23,6 +23,8 @@ test("the worker implements exactly the worker commands", () => {
 test("fuzzy matching prefers word starts and runs", () => {
   assert.equal(fuzzyMatch("xyz", "Close tab"), null);
   assert.deepEqual(fuzzyMatch("ct", "Close tab").positions, [0, 6]);
+  assert.deepEqual(fuzzyMatch("clse", "Close tab").positions, [0, 1, 3, 4], "skips inside a word");
+  assert.equal(fuzzyMatch("top", "Switch to the other side of the split"), null, "no jumping into the middle of a later word");
   const ranked = rankItems("ct", COMMANDS, { extra: (c) => c.keywords || "" }).map((r) => r.item.label);
   assert.equal(ranked[0], "Close tab");
   assert.equal(rankItems("new tab", COMMANDS)[0].item.label, "New tab");
@@ -132,4 +134,78 @@ test("the tab list leaves out the asking tab and the other kind of window", asyn
   const list = await listTabs(fakeChrome(tabs), tabs[0]);
   assert.deepEqual(list, [{ id: 2, windowId: 1, title: "https://x.test/2", url: "https://x.test/2" }]);
   assert.ok(commandOf("newTab").worker && !commandOf("copyUrl").worker);
+});
+
+// A window of tabs that moves, groups and splits like the browser does.
+function splitBrowser(spec) {
+  const tabs = spec.map((t, i) => ({ windowId: 1, index: i, pinned: false, groupId: -1, splitViewId: -1, ...t }));
+  const calls = [];
+  const get = (id) => {
+    const t = tabs.find((x) => x.id === id);
+    if (!t) throw new Error("No tab with id: " + id);
+    return t;
+  };
+  let nextSplit = 7;
+  const api = {
+    calls,
+    tabs: {
+      get: async (id) => ({ ...get(id) }),
+      query: async (q) => tabs.filter((t) => t.windowId === q.windowId).sort((a, b) => a.index - b.index).map((t) => ({ ...t })),
+      update: async (id, props) => calls.push(["update", id, props]),
+      // Like the browser: index is the position once the tab is taken out.
+      move: async (id, { windowId, index }) => {
+        calls.push(["move", id, windowId, index]);
+        const t = get(id);
+        const inWindow = (w) => tabs.filter((o) => o !== t && o.windowId === w).sort((a, b) => a.index - b.index);
+        inWindow(t.windowId).forEach((o, i) => (o.index = i));
+        const dest = inWindow(windowId);
+        dest.splice(index, 0, t);
+        t.windowId = windowId;
+        dest.forEach((o, i) => (o.index = i));
+      },
+      group: async ({ groupId, tabIds }) => { calls.push(["group", groupId, tabIds]); for (const id of tabIds) get(id).groupId = groupId; },
+      ungroup: async (id) => { calls.push(["ungroup", id]); get(id).groupId = -1; },
+      createSplit: async (ids) => {
+        const [a, b] = ids.map(get);
+        if (a.windowId !== b.windowId || Math.abs(a.index - b.index) !== 1 || a.groupId !== b.groupId || a.pinned !== b.pinned) throw new Error("not adjacent");
+        calls.push(["split", ids]);
+        a.splitViewId = b.splitViewId = nextSplit;
+        return nextSplit++;
+      },
+      unsplit: async (id) => { calls.push(["unsplit", id]); for (const t of tabs) if (t.splitViewId === id) t.splitViewId = -1; },
+      create: async (props) => calls.push(["create", props]),
+    },
+    storage: { session: { get: async () => ({}), set: async () => {} } },
+  };
+  return { api, tabs, get };
+}
+
+test("split view: the other tab is moved beside this one, then split", async () => {
+  const { api, get } = splitBrowser([{ id: 1 }, { id: 2 }, { id: 3, groupId: 5 }, { id: 4, groupId: 5 }, { id: 9, windowId: 2, index: 0 }]);
+  const { splitWith } = await import("../../src/worker/commands.js");
+
+  await splitWith(api, { id: 4 }, 1); // from the left, into a group
+  assert.deepEqual(api.calls.splice(0), [["move", 1, 1, 3], ["group", 5, [1]], ["split", [4, 1]]]);
+  assert.equal(get(1).index, get(4).index + 1, "on the right");
+
+  await assert.rejects(splitWith(api, { id: 2 }, 4), /already in a split/);
+  await splitWith(api, { id: 2 }, 9); // from another window, out of no group
+  assert.deepEqual(api.calls.splice(0), [["move", 9, 1, 1], ["split", [2, 9]]]);
+
+  const run = createBrowserCommands(api, createRecentTabs(api));
+  await run.splitOtherSide({ id: 2 });
+  await run.unsplit({ id: 2 });
+  assert.deepEqual(api.calls.splice(0), [["update", 9, { active: true }], ["unsplit", 8]]);
+  await assert.rejects(run.unsplit({ id: 2 }), /isn't in a split/);
+  await run.splitNewTab({ id: 2 });
+  assert.deepEqual(api.calls.splice(0), [["create", { splitWithTabId: 2 }]]);
+});
+
+test("split view: pinned mismatch and browsers without the API", async () => {
+  const { api } = splitBrowser([{ id: 1, pinned: true }, { id: 2 }]);
+  const { splitWith } = await import("../../src/worker/commands.js");
+  await assert.rejects(splitWith(api, { id: 2 }, 1), /pinned/);
+  delete api.tabs.createSplit;
+  await assert.rejects(splitWith(api, { id: 2 }, 1), /needs Chromium 155/);
+  await assert.rejects(createBrowserCommands(api, createRecentTabs(api)).splitNewTab({ id: 2 }), /needs Chromium 155/);
 });

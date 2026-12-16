@@ -55,6 +55,12 @@ export const COMMANDS = [
   { name: "closeTabsToRight", label: "Close tabs to the right", group: "Tabs", worker: true },
   { name: "closeDuplicateTabs", label: "Close duplicate tabs", group: "Tabs", worker: true, keywords: "dedupe same" },
 
+  // Split view (Chromium 155+: two tabs side by side in one window)
+  { name: "splitNewTab", label: "Split with a new tab", group: "Split", worker: true, keywords: "split view side by side pane open" },
+  { name: "splitRecentTab", label: "Split with the last used tab", group: "Split", worker: true, keywords: "split view side by side pane recent" },
+  { name: "splitOtherSide", label: "Switch to the other side of the split", group: "Split", worker: true, keywords: "split view pane focus" },
+  { name: "unsplit", label: "Unsplit tabs", group: "Split", worker: true, keywords: "split view separate side by side" },
+
   // Windows
   { name: "newWindow", label: "New window", group: "Window", worker: true },
   { name: "newIncognitoWindow", label: "New incognito window", group: "Window", worker: true, keywords: "private" },

@@ -408,17 +408,27 @@ function initTopFrame() {
   function openCommandPalette() {
     if (flowRunning || isModalOpen() || keyTrap) return;
     setLayer(false);
-    const palette = openPalette({ items: paletteItems(), onRun: runPaletteItem, onBind: bindPaletteItem });
-    sendToWorker({ type: "bindy-list-tabs" }).then((tabs) => {
-      if (!Array.isArray(tabs)) return;
-      palette.addItems(tabs.map((t) => ({ label: t.title, detail: shortUrl(t.url), group: "Tab", search: t.url, tab: t })));
+    const palette = openPalette({ items: paletteItems(), onRun: runPaletteItem, onBind: bindPaletteItem, onSplit: splitPaletteItem });
+    sendToWorker({ type: "bindy-list-tabs" }).then((res) => {
+      if (!Array.isArray(res?.tabs)) return;
+      palette.addItems(res.tabs.map((t) => ({ label: t.title, detail: shortUrl(t.url), group: "Tab", search: t.url, tab: t, splittable: res.canSplit })));
+    });
+  }
+
+  function tabRequest(type, item, what) {
+    sendToWorker({ type, tabId: item.tab.id }).then((res) => {
+      if (res && !res.ok) notify(`Couldn't ${what}: ${res.error}`);
     });
   }
 
   function runPaletteItem(item) {
-    if (item.tab) sendToWorker({ type: "bindy-switch-tab", tabId: item.tab.id });
+    if (item.tab) tabRequest("bindy-switch-tab", item, "switch tabs");
     else if (item.binding) executeBinding(item.binding, ctx);
     else if (item.command) runCommand(item.command.name, ctx);
+  }
+
+  function splitPaletteItem(item) {
+    tabRequest("bindy-split-tab", item, "split");
   }
 
   async function bindPaletteItem(item) {

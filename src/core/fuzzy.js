@@ -1,12 +1,24 @@
 // Fuzzy matching for the command palette.
 //
 // Each space-separated word of the query must appear in the text as a
-// subsequence. Matches score higher at word starts and in runs, so "ct"
-// finds "Close tab" before "Duplicate tab". Returns { score, positions } or
-// null when the text doesn't match.
+// subsequence. A letter may skip ahead within a word, but moving on to a
+// later word it must match that word's first letter, so "ct" finds
+// "Close tab" while "top" doesn't find "Switch to the other side of the
+// split". Matches score higher at word starts and in runs. Returns
+// { score, positions } or null when the text doesn't match.
 
+const SEPARATOR = /[\s\-_/.:([]/;
 const isWordStart = (text, i) =>
-  i === 0 || /[\s\-_/.:([]/.test(text[i - 1]) || (/[a-z]/.test(text[i - 1]) && /[A-Z]/.test(text[i]));
+  i === 0 || SEPARATOR.test(text[i - 1]) || (/[a-z]/.test(text[i - 1]) && /[A-Z]/.test(text[i]));
+
+// The next place letter ch can match after position at.
+function nextMatch(text, lower, ch, at) {
+  for (let i = lower.indexOf(ch, at + 1); i !== -1; i = lower.indexOf(ch, i + 1)) {
+    const sameWord = !SEPARATOR.test(text.slice(at + 1, i));
+    if (sameWord || isWordStart(text, i)) return i;
+  }
+  return -1;
+}
 
 // Best match of one word starting the search at each possible first letter.
 function matchWord(word, text, lower) {
@@ -17,7 +29,7 @@ function matchWord(word, text, lower) {
     if (start === 0) score += 4;
     let at = start;
     for (let k = 1; k < word.length; k++) {
-      const next = lower.indexOf(word[k], at + 1);
+      const next = nextMatch(text, lower, word[k], at);
       if (next === -1) {
         score = -1;
         break;
