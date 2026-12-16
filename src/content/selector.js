@@ -183,3 +183,28 @@ export function shadowQuery(selector, root) {
     return null;
   }
 }
+
+// A short human name for an element, for naming a binding: its accessible
+// label, visible text, or failing that its tag.
+export function elementLabel(el, max = 28) {
+  const clean = (s) => (typeof s === "string" ? s.replace(/\s+/g, " ").trim() : "");
+  const byIds = (ids) =>
+    clean((ids || "").split(/\s+/).map((id) => el.ownerDocument.getElementById(id)?.textContent || "").join(" "));
+  const control = ["INPUT", "SELECT", "TEXTAREA"].includes(el.tagName);
+  const candidates = [
+    () => el.getAttribute("aria-label"),
+    () => byIds(el.getAttribute("aria-labelledby")),
+    () => (control ? clean(el.labels?.[0]?.textContent) : ""),
+    () => (el.tagName === "INPUT" && ["button", "submit", "reset"].includes(el.type) ? el.value : ""),
+    () => (control ? "" : el.innerText),
+    () => el.getAttribute("title"),
+    () => el.getAttribute("alt") || el.querySelector?.("img[alt]")?.getAttribute("alt"),
+    () => el.getAttribute("placeholder"),
+    () => el.getAttribute("name"),
+  ];
+  for (const get of candidates) {
+    const text = clean(get());
+    if (text) return text.length > max ? text.slice(0, max - 1).trimEnd() + "…" : text;
+  }
+  return el.tagName.toLowerCase();
+}

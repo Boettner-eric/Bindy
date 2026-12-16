@@ -268,3 +268,31 @@
 .bindy-modal__list-item--active {
   background-color: var(--bindy-highlight);
 }
+
+/* Quick bind hints */
+.bindy-hints {
+  position: fixed !important;
+  inset: 0 !important;
+  pointer-events: none !important;
+  z-index: 2147483647 !important;
+}
+.bindy-hint {
+  position: fixed !important;
+  padding: 1px 4px !important;
+  border-radius: 3px !important;
+  background: var(--bindy-accent) !important;
+  color: var(--bindy-bg-deep, #1e1c26) !important;
+  font-family: var(--bindy-font) !important;
+  font-size: 11px !important;
+  line-height: 14px !important;
+  font-weight: 600 !important;
+  letter-spacing: 0.5px !important;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4) !important;
+  white-space: nowrap !important;
+}
+.bindy-hint[hidden] {
+  display: none !important;
+}
+.bindy-hint__typed {
+  opacity: 0.45 !important;
+}

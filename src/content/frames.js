@@ -6,7 +6,7 @@
 // learn which <iframe> element belongs to which frameId. It grants nothing, so
 // a forged or intercepted hello does no harm: unknown tokens are ignored.
 
-import { activateElement, eventTarget, findInteractiveAncestor, getSelector, isTypingTarget, isVisible, safeQuery } from "./selector.js";
+import { activateElement, elementLabel, eventTarget, findInteractiveAncestor, getSelector, isTypingTarget, isVisible, safeQuery } from "./selector.js";
 import { eventIds, isModifierKey } from "../core/hotkey.js";
 
 export function sendToWorker(msg) {
@@ -48,15 +48,16 @@ export function initChildFrame() {
   // Ids of hotkeys the top frame will act on (see hotkeyId). Other keys
   // never leave this frame.
   let hotkeys = new Set(["Escape"]);
-  // While the top frame's layer is open, every key goes to it.
-  let layerOpen = false;
+  // While the top frame wants every key (its layer is open, or quick bind is
+  // waiting for a letter), keys go to it instead of the page.
+  let forwardAll = false;
 
   function handleBindClick(e) {
     const target = findInteractiveAncestor(eventTarget(e));
     if (!target) return;
     e.preventDefault();
     e.stopPropagation();
-    sendToWorker({ type: "bindy-picked", selector: getSelector(target) });
+    sendToWorker({ type: "bindy-picked", selector: getSelector(target), label: elementLabel(target) });
   }
 
   function setPicking(on) {
@@ -86,8 +87,8 @@ export function initChildFrame() {
     "bindy-keys": (msg) => {
       if (Array.isArray(msg.keys)) hotkeys = new Set(msg.keys);
     },
-    "bindy-layer": (msg) => {
-      layerOpen = msg.open === true;
+    "bindy-forward-all": (msg) => {
+      forwardAll = msg.on === true;
     },
     "bindy-dispatch": (msg) => {
       handleDispatch(msg.selector, msg.selectorAlt);
@@ -106,7 +107,7 @@ export function initChildFrame() {
     "keydown",
     (e) => {
       if (isModifierKey(e.key)) return;
-      if (layerOpen) {
+      if (forwardAll) {
         e.preventDefault();
         e.stopPropagation();
       } else {
@@ -184,8 +185,8 @@ export function broadcastHotkeys(keys) {
   sendToWorker({ type: "bindy-keys", keys });
 }
 
-export function broadcastLayer(open) {
-  sendToWorker({ type: "bindy-layer", open });
+export function broadcastForwardAll(on) {
+  sendToWorker({ type: "bindy-forward-all", on });
 }
 
 // Send a binding dispatch into a specific iframe. Returns whether the iframe

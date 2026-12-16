@@ -4,15 +4,17 @@
 import { executeBinding } from "./actions.js";
 import { createBar, createDirections, createFocusTrap, hideDirections, renderBar, setBarActive, setBarHidden, showDirections } from "./bar.js";
 import { editFlow, newBindingFlow } from "./flows.js";
-import { broadcastHotkeys, broadcastLayer, dispatchToIframe, findFrameElement, handleHelloAck, notifyIframesBindingMode, onWorkerMessage } from "./frames.js";
+import { broadcastForwardAll, broadcastHotkeys, dispatchToIframe, findFrameElement, handleHelloAck, notifyIframesBindingMode, onWorkerMessage } from "./frames.js";
+import { collectHintTargets, showHints } from "./hints.js";
 import { closeModal, isModalOpen } from "./modal.js";
-import { activateElement, eventTarget, findInteractiveAncestor, getSelector, isTypingTarget, isVisible, safeQuery, shadowQuery } from "./selector.js";
+import { activateElement, elementLabel, eventTarget, findInteractiveAncestor, getSelector, isTypingTarget, isVisible, safeQuery, shadowQuery } from "./selector.js";
 import { applyLayout, applyTheme } from "./theme.js";
 import { isFromBindyUi, mountUi, uiAccentColor } from "./ui.js";
 import { LEADER } from "../core/defaults.js";
-import { hotkeyId, hotkeyMatches, isModifierKey, isPlainEscape } from "../core/hotkey.js";
-import { pageUrlOf, scopeSpecificity } from "../core/scope.js";
-import { bindingsForPage, getBarHidden, loadBindings, onBarHiddenChange, onBindingsChange, toggleBarHidden } from "../core/storage.js";
+import { formatHotkey, hotkeyFromEvent, hotkeyId, hotkeyMatches, isModifierKey, isPlainEscape } from "../core/hotkey.js";
+import { makeBinding } from "../core/schema.js";
+import { pageUrlOf, scopeSpecificity, scopesOverlap } from "../core/scope.js";
+import { bindingsForPage, getBarHidden, loadBindings, onBarHiddenChange, onBindingsChange, putBinding, toggleBarHidden } from "../core/storage.js";
 import { getLayout, getTheme, onLayoutChange, onThemeChange } from "../core/themes.js";
 
 // @font-face rules don't work inside shadow roots, so the font is declared on
@@ -37,6 +39,10 @@ function initTopFrame() {
   let layerOpen = false;
   let flowRunning = false;
   let pickRequest = null;
+  let pickCleanup = null;
+  let keyTrap = null; // takes every key while quick bind waits for one
+  let captureCancel = null;
+  let forwardingAll = false;
   let selectedElement = null;
   let notifyTimer = null;
   let autoObserver = null;
@@ -186,13 +192,47 @@ function initTopFrame() {
     el.classList.add("bindy-selected");
   }
 
-  // Resolves to { selector, iframe?, element? }, or null if cancelled.
-  function pickElement(text) {
+  // Child frames forward every key while the layer is open or quick bind is
+  // waiting for a key.
+  function syncForwarding() {
+    const on = layerOpen || !!keyTrap;
+    if (on === forwardingAll) return;
+    forwardingAll = on;
+    broadcastForwardAll(on);
+  }
+
+  // Resolves to { selector, iframe?, element?, label? }, { more: true } if
+  // the user asked for the full flow, or null if cancelled. With hints, every
+  // visible clickable element gets a letter label to type.
+  function pickElement(text, { hints = false } = {}) {
     finishPick(null);
     return new Promise((resolve) => {
       pickRequest = resolve;
       notifyIframesBindingMode(true);
-      showDirections(directions, text);
+      if (!hints) {
+        showDirections(directions, text);
+        return;
+      }
+      const h = showHints(collectHintTargets());
+      showDirections(directions, h.count ? text : "No clickable elements in view · click one, Tab for more options, Esc to cancel");
+      keyTrap = (e) => {
+        if (e.ctrlKey || e.metaKey || e.altKey) return false; // leave browser shortcuts alone
+        if (isPlainEscape(e)) return finishPick(null);
+        if (e.key === "Tab") return finishPick({ more: true });
+        if (e.key === "Backspace") return h.backspace();
+        const ch = e.key.length === 1 ? e.key.toLowerCase() : "";
+        if (!h.accepts(ch)) return;
+        const el = h.type(ch);
+        if (!el) return;
+        markSelected(el);
+        finishPick({ selector: getSelector(el), element: el, label: elementLabel(el) });
+      };
+      syncForwarding();
+      pickCleanup = () => {
+        h.destroy();
+        keyTrap = null;
+        syncForwarding();
+      };
     });
   }
 
@@ -200,9 +240,50 @@ function initTopFrame() {
     const resolve = pickRequest;
     if (!resolve) return;
     pickRequest = null;
+    pickCleanup?.();
+    pickCleanup = null;
     notifyIframesBindingMode(false);
     hideDirections(directions);
     resolve(value);
+  }
+
+  // Other enabled direct bindings the key would collide with in this scope.
+  function clashesFor(hotkey, scope) {
+    const id = hotkeyId(hotkey);
+    return state.bindings.filter(
+      (b) => b.enabled && b.trigger === "direct" && hotkeyId(b.hotkey) === id && scopesOverlap(b.scope, scope),
+    );
+  }
+
+  // Wait for the key to bind. A key already in use is flagged; pressing it
+  // again uses it anyway. Resolves to a hotkey, or null if cancelled.
+  function captureHotkey(name, scope) {
+    return new Promise((resolve) => {
+      let confirming = null;
+      const say = (text) => showDirections(directions, text);
+      function done(value) {
+        keyTrap = null;
+        captureCancel = null;
+        syncForwarding();
+        hideDirections(directions);
+        resolve(value);
+      }
+      say(`Press a key for “${name}” · Esc to cancel`);
+      keyTrap = (e) => {
+        if (isPlainEscape(e)) return done(null);
+        const hotkey = hotkeyFromEvent(e);
+        const label = formatHotkey(hotkey);
+        if (isLeaderKey(e)) return say(`[${label}] is the leader key · press another key`);
+        const clash = clashesFor(hotkey, scope);
+        if (clash.length && confirming !== hotkeyId(hotkey)) {
+          confirming = hotkeyId(hotkey);
+          return say(`[${label}] already runs “${clash[0].name}” here · press it again to use it anyway, or another key`);
+        }
+        done(hotkey);
+      };
+      captureCancel = () => done(null);
+      syncForwarding();
+    });
   }
 
   function handleClick(e) {
@@ -214,16 +295,16 @@ function initTopFrame() {
     const target = findInteractiveAncestor(eventTarget(e));
     if (!target) return;
     markSelected(target);
-    finishPick({ selector: getSelector(target), element: target });
+    finishPick({ selector: getSelector(target), element: target, label: elementLabel(target) });
   }
 
   // A child frame picked an element. The service worker tells us which frame
   // it came from; find that frame's <iframe> element in this document.
-  async function handleIframeElementPicked({ selector, frameId }) {
+  async function handleIframeElementPicked({ selector, frameId, label }) {
     if (!pickRequest || typeof selector !== "string") return;
     const frame = await findFrameElement(frameId);
     if (!frame || !pickRequest) return;
-    finishPick({ selector, iframe: getSelector(frame) });
+    finishPick({ selector, iframe: getSelector(frame), label: typeof label === "string" ? label.slice(0, 40) : null });
   }
 
   function activatePicked(el) {
@@ -241,19 +322,37 @@ function initTopFrame() {
 
   // --- Built-in actions ---
 
+  // Quick bind: hint or click an element, press a key, done. The name comes
+  // from the element, the scope is this page and the mode pinned; all of it
+  // can be changed afterwards. Tab switches to the full flow for other types.
   async function toggleBindingMode() {
     if (flowRunning) {
       finishPick(null);
+      captureCancel?.();
       closeModal();
       return;
     }
     flowRunning = true;
     setBarActive(bar, true);
     try {
-      await newBindingFlow({ pickElement, activate: activatePicked, notify });
+      const picked = await pickElement("Type a hint or click an element · Tab for more options · Esc to cancel", { hints: true });
+      if (!picked) return;
+      if (picked.more) {
+        await newBindingFlow({ pickElement, activate: activatePicked, notify });
+        return;
+      }
+      const name = picked.label || "click";
+      const scope = pageUrlOf(window.location);
+      const hotkey = await captureHotkey(name, scope);
+      if (!hotkey) return;
+      const action = { type: "click", selector: picked.selector };
+      if (picked.iframe) action.iframe = picked.iframe;
+      const res = await putBinding(makeBinding({ name, hotkey, scope, action }));
+      notify(res.ok ? `Bound [${formatHotkey(hotkey)}] to “${name}” on this page · leader then e to change it` : `Not saved: ${res.error}`);
     } finally {
       flowRunning = false;
       finishPick(null);
+      captureCancel?.();
       clearSelection();
       setBarActive(bar, false);
     }
@@ -272,7 +371,7 @@ function initTopFrame() {
     if (open === layerOpen) return;
     layerOpen = open;
     bar.classList.toggle("bindy-bar--layer", open);
-    broadcastLayer(open);
+    syncForwarding();
   }
 
   const ctx = { toggleBindingMode, editBindings, toggleBarHidden };
@@ -287,6 +386,12 @@ function initTopFrame() {
   function handleKeys(e) {
     // Keys Bindy emulates itself must not trigger bindings again.
     if (e.isTrusted === false) return;
+
+    if (keyTrap) {
+      if (isModifierKey(e.key)) return;
+      if (keyTrap(e) !== false) swallow(e);
+      return;
+    }
 
     if (layerOpen) {
       if (isModifierKey(e.key)) return;

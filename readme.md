@@ -38,12 +38,14 @@ Bindy's own actions sit behind a leader key, so they don't take over the browser
 | Keys         | Action                 |
 | ------------ | ---------------------- |
 | `ctrl+f`     | The leader: open or close the layer |
-| leader → `b` | Bind a new shortcut    |
+| leader → `b` | Quick bind a new shortcut |
 | leader → `e` | Edit existing bindings |
 | leader → `h` | Show / hide the bar    |
 | leader → `s` | Open settings          |
 
 A key that's bound runs and closes the layer. Any other key is ignored and the layer stays open; `Escape`, the leader again, or a click on the page closes it. Focus stays where it was, so the leader works from inside text fields and iframes. You can also click the bar to open the layer.
+
+**Quick bind** (leader → `b`) puts a letter on every clickable element in view. Type one, or click any element (inside iframes too), then press the key you want. The binding is named after the element, works on the current page and is pinned; change any of that later with leader → `e` or in settings. If the key is already in use Bindy tells you; press it again to use it anyway, or pick another. Press `Tab` instead of a letter for the full flow, which also makes toggle, auto click, emulate, hint and built-in action bindings.
 
 The leader can be changed under Leader key in settings (`ctrl+f` is a placeholder for now). Sites can block keys they handle themselves, so settings also lets you assign the leader as a browser shortcut, which always works. The other defaults can be rebound from the edit screen (leader → `e`).
 

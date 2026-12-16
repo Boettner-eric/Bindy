@@ -255,24 +255,20 @@ try {
     check("leader, s → Open settings page opens the options page", settingsTabs === 1, `${settingsTabs} settings tabs`);
     check("focus returns to the input after the modal closes", (await evaluate(page, "document.activeElement.id")) === "ti");
 
-    // Bind flow across the frame boundary: leader b, Click element, pick in iframe, name, key, scope, mode.
+    // Quick bind across the frame boundary: leader b, click the iframe's
+    // button, press z. The name comes from the button.
     await blankTop();
     await leader();
     await key(page, "b");
-    await shot(page, "bind-modal.png");
-    await key(page, "Enter");
+    await shot(page, "quickbind.png");
     await click(page, frameRect.x + 50, frameRect.y + 20); // the iframe's button
     await sleep(500);
-    await send("Input.insertText", { text: "kid" }, page);
-    await key(page, "Enter");
     await key(page, "z");
-    await key(page, "Enter"); // scope: this page
-    await key(page, "Enter"); // mode: pinned
     await sleep(500);
     const ext2 = await open(`chrome-extension://${EXT_ID}/settings.html`);
     const store = await evaluate(ext2, `chrome.storage.local.get(null)`);
     const saved = Object.values(store.bindings || {}).find((b) => b.hotkey.key === "z") || null;
-    check("binding picked inside the iframe is saved with its iframe selector", saved?.action.iframe === "#f" && saved?.action.selector === "#ib" && saved?.name === "kid" && saved?.hotkey.code === "KeyZ", JSON.stringify(saved));
+    check("binding picked inside the iframe is saved with its iframe selector", saved?.action.iframe === "#f" && saved?.action.selector === "#ib" && saved?.name === "child" && saved?.hotkey.code === "KeyZ" && saved?.scope === `${new URL(TOP).host}/`, JSON.stringify(saved));
 
     // The worker applies writes one at a time: none of these may be lost.
     const results = await evaluate(ext2, `Promise.all(Array.from({ length: 12 }, (_, i) => chrome.runtime.sendMessage({ type: "bindy-store", op: "put", binding: {
@@ -290,7 +286,7 @@ try {
     check("the new iframe binding works", (await evaluate(page, "childClicks")) === c0 + 1);
     check("picking did not click the iframe button itself", c0 === 1, `childClicks before z: ${c0}`);
 
-    // Edit flow: leader e, pick "kid" (3rd: x, y, z), Edit name, rename.
+    // Edit flow: leader e, pick the new binding (3rd: x, y, z), Edit name, rename.
     await leader();
     await key(page, "e");
     await key(page, "j"); await key(page, "j");
@@ -305,6 +301,45 @@ try {
     const renamed = Object.values((await evaluate(ext2, `chrome.storage.local.get("bindings")`)).bindings).find((b) => b.hotkey.key === "z");
     check("ctrl+e renames a binding through the wizard", renamed?.name === "kiddy" && renamed?.id === saved?.id, renamed?.name);
     check("a bound key typed into the wizard types instead of firing", (await evaluate(page, "childClicks")) === c0 + 1);
+
+    // Quick bind by hint: leader b, type the top button's hint ("s", the
+    // first target), then x (taken: warned, not saved), then u.
+    await blankTop();
+    const before = Object.keys((await evaluate(ext2, `chrome.storage.local.get("bindings")`)).bindings).length;
+    await leader();
+    await key(page, "b");
+    await key(page, "s");
+    await key(page, "x");
+    const afterClash = Object.keys((await evaluate(ext2, `chrome.storage.local.get("bindings")`)).bindings).length;
+    await shot(page, "quickbind-clash.png");
+    await key(page, "u");
+    await sleep(400);
+    const hinted = Object.values((await evaluate(ext2, `chrome.storage.local.get("bindings")`)).bindings).find((b) => b.hotkey.key === "u");
+    check("quick bind by hint: a taken key is flagged, not saved", afterClash === before, `${before} -> ${afterClash}`);
+    check("quick bind by hint saves a named click binding", hinted?.name === "top" && hinted?.action.selector === "#tb" && hinted?.trigger === "direct", JSON.stringify(hinted));
+    const t1 = await evaluate(page, "topClicks");
+    await key(page, "u");
+    check("the hinted binding works", (await evaluate(page, "topClicks")) === t1 + 1);
+
+    // Pressing a taken key twice uses it anyway (warn, don't block).
+    await leader();
+    await key(page, "b");
+    await key(page, "a"); // second hint: the text field
+    await key(page, "y"); // taken by "child"
+    await key(page, "y");
+    await sleep(400);
+    const twice = Object.values((await evaluate(ext2, `chrome.storage.local.get("bindings")`)).bindings).filter((b) => b.hotkey.key === "y");
+    check("pressing a taken key again binds it anyway", twice.length === 2 && twice.some((b) => b.action.selector === "#ti" && b.name === "input"), JSON.stringify(twice.map((b) => [b.name, b.action.selector])));
+
+    // Tab switches quick bind to the full flow; its dialog takes the keys.
+    await leader();
+    await key(page, "b");
+    await key(page, "Tab");
+    await key(page, "x");
+    const inWizard = await evaluate(page, "topClicks");
+    await key(page, "Escape");
+    await key(page, "x");
+    check("Tab opens the full flow, Escape leaves it", inWizard === t1 + 1 && (await evaluate(page, "topClicks")) === t1 + 2, `${inWizard}, ${await evaluate(page, "topClicks")}`);
 
     // Auto click fires once when the element appears, despite later churn.
     const auto = await open(`http://${AUTO_SCOPE}`);

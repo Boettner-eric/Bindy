@@ -75,7 +75,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     // Top frame -> every frame in the tab.
     case "bindy-bind-mode":
     case "bindy-keys":
-    case "bindy-layer":
+    case "bindy-forward-all":
       if (!fromTop) return;
       chrome.tabs.sendMessage(tabId, msg).catch(() => {});
       return;
