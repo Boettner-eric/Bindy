@@ -168,6 +168,9 @@ export function runCommand(name, ctx) {
     case "editBinding":
       ctx.editBindings();
       return true;
+    case "keyboardMap":
+      ctx.openKeyboardMap();
+      return true;
     case "toggleBarHidden":
       ctx.toggleBarHidden();
       return true;

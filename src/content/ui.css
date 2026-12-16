@@ -12,6 +12,8 @@
   --bindy-highlight: #3b3750;
   --bindy-overlay: rgba(0, 0, 0, 0.3);
   --bindy-modal-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
+  --bindy-warn: #ffb86c;
+  --bindy-danger: #ff5555;
   --bindy-font: "Bindy Fira Code", monospace;
 }
 
@@ -403,4 +405,348 @@
 .bindy-theme-arc .bindy-palette__input,
 .bindy-theme-arc .bindy-palette__row {
   border-radius: 8px !important;
+}
+
+/* Keyboard map */
+:where(.bindy-km) button {
+  all: unset;
+  cursor: pointer;
+  box-sizing: border-box;
+}
+.bindy-km {
+  position: fixed !important;
+  top: 6vh !important;
+  left: 50% !important;
+  transform: translateX(-50%) !important;
+  width: min(880px, 96vw) !important;
+  max-height: 88vh !important;
+  overflow-y: auto !important;
+  overscroll-behavior: contain;
+  box-sizing: border-box !important;
+  padding: 14px 16px !important;
+  background-color: var(--bindy-bg) !important;
+  color: var(--bindy-text) !important;
+  border: 1px solid color-mix(in srgb, var(--bindy-text) 14%, transparent) !important;
+  border-radius: 10px !important;
+  box-shadow: var(--bindy-modal-shadow) !important;
+  font-family: var(--bindy-font) !important;
+  font-size: 12px !important;
+  z-index: 2147483647 !important;
+  text-align: left !important;
+  outline: none !important;
+}
+.bindy-theme-arc .bindy-km {
+  border-radius: 14px !important;
+}
+.bindy-km__head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.bindy-km__title {
+  font-size: 14px;
+}
+.bindy-km__page {
+  margin-left: auto;
+  max-width: 55%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--bindy-muted);
+  font-size: 11px;
+}
+.bindy-km__layers {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.bindy-km__layer {
+  padding: 3px 10px;
+  border: 1px solid var(--bindy-muted);
+  border-radius: 999px;
+  font-size: 11px;
+}
+.bindy-km__layer--on {
+  background-color: var(--bindy-accent);
+  border-color: var(--bindy-accent);
+  color: var(--bindy-bg-deep);
+}
+.bindy-km__sep {
+  width: 1px;
+  height: 16px;
+  margin: 0 4px;
+  background-color: var(--bindy-muted);
+}
+.bindy-km__tip {
+  margin-left: auto;
+  color: var(--bindy-muted);
+  font-size: 11px;
+}
+
+/* Keys sit edge to edge, sized by flex-grow in key units; the transparent
+   border is the gap, so every row lines up. */
+.bindy-km__row {
+  display: flex;
+}
+.bindy-km__key {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 50px;
+  box-sizing: border-box;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+  border-radius: 7px;
+  padding: 3px 5px;
+  background-color: var(--bindy-bg-deep);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  position: relative;
+  overflow: hidden;
+  cursor: pointer;
+}
+.bindy-km__key:not(.bindy-km__key--mod):hover {
+  filter: brightness(1.25);
+}
+.bindy-km__cap {
+  font-size: 11px;
+  line-height: 13px;
+  white-space: nowrap;
+  opacity: 0.75;
+}
+/* The system font fits about half as much again on a key as Fira Code. */
+.bindy-km__what {
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 10px;
+  line-height: 12px;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow-wrap: break-word;
+}
+.bindy-km__key--empty .bindy-km__cap {
+  opacity: 0.35;
+}
+.bindy-km__key--user,
+.bindy-km__chip--user {
+  background-color: color-mix(in srgb, var(--bindy-accent) 34%, var(--bindy-bg-deep));
+}
+.bindy-km__key--bindy,
+.bindy-km__chip--bindy {
+  box-shadow: inset 0 0 0 1px var(--bindy-accent);
+}
+.bindy-km__key--bindy .bindy-km__what {
+  color: var(--bindy-accent);
+}
+.bindy-km__key--browser,
+.bindy-km__chip--browser {
+  background-color: color-mix(in srgb, var(--bindy-text) 9%, var(--bindy-bg-deep));
+}
+.bindy-km__key--browser .bindy-km__what,
+.bindy-km__key--text .bindy-km__what {
+  color: color-mix(in srgb, var(--bindy-text) 65%, transparent);
+}
+.bindy-km__key--text,
+.bindy-km__chip--text {
+  outline: 1px dashed color-mix(in srgb, var(--bindy-text) 30%, transparent);
+  outline-offset: -3px;
+}
+.bindy-km__key--fallback {
+  opacity: 0.55;
+}
+.bindy-km__key--mod {
+  justify-content: flex-end;
+  background-color: transparent;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bindy-muted) 70%, transparent);
+  color: var(--bindy-muted);
+}
+.bindy-km__key--on {
+  background-color: var(--bindy-accent);
+  color: var(--bindy-bg-deep);
+}
+.bindy-km__key--on .bindy-km__cap {
+  opacity: 1;
+}
+.bindy-km__key--conflict,
+.bindy-km__chip--conflict {
+  box-shadow: inset 0 0 0 1px var(--bindy-danger);
+}
+.bindy-km__key--takeover::after,
+.bindy-km__key--conflict::after {
+  content: "";
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background-color: var(--bindy-warn);
+}
+.bindy-km__key--conflict::after {
+  background-color: var(--bindy-danger);
+}
+.bindy-km__key--selected {
+  outline: 2px solid var(--bindy-text);
+  outline-offset: -2px;
+}
+
+.bindy-km__other {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+}
+.bindy-km__other:empty {
+  display: none;
+}
+.bindy-km__other-label {
+  color: var(--bindy-muted);
+  font-size: 11px;
+}
+.bindy-km__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px 3px 4px;
+  border-radius: 6px;
+  background-color: var(--bindy-bg-deep);
+  font-size: 11px;
+}
+.bindy-km__chip-key {
+  padding: 0 5px;
+  border: 1px solid var(--bindy-muted);
+  border-radius: 4px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.bindy-km__detail {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 96px;
+  box-sizing: border-box;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background-color: var(--bindy-bg-deep);
+}
+.bindy-km__detail-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 2px;
+}
+.bindy-km__entry {
+  display: grid;
+  grid-template-columns: 10px minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1.4fr) auto;
+  align-items: center;
+  gap: 10px;
+  font-size: 11.5px;
+}
+.bindy-km__entry-name,
+.bindy-km__entry-meta,
+.bindy-km__entry-status {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bindy-km__entry-meta,
+.bindy-km__entry-status {
+  color: var(--bindy-muted);
+}
+.bindy-km__entry--shadowed .bindy-km__entry-status,
+.bindy-km__entry--blocked .bindy-km__entry-status {
+  color: var(--bindy-danger);
+}
+.bindy-km__entry--overridden .bindy-km__entry-status {
+  color: var(--bindy-warn);
+}
+.bindy-km__entry--shadowed .bindy-km__entry-name,
+.bindy-km__entry--blocked .bindy-km__entry-name,
+.bindy-km__entry--overridden .bindy-km__entry-name {
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--bindy-text) 45%, transparent);
+}
+.bindy-km__btn {
+  padding: 2px 8px;
+  border: 1px solid var(--bindy-muted);
+  border-radius: 5px;
+  font-size: 11px;
+}
+.bindy-km__btn:hover {
+  border-color: var(--bindy-text);
+}
+.bindy-km__clash {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11.5px;
+}
+.bindy-km__clash::before {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background-color: var(--bindy-warn);
+}
+.bindy-km__clash--conflict::before {
+  background-color: var(--bindy-danger);
+}
+.bindy-km__clash:hover {
+  color: var(--bindy-accent);
+}
+.bindy-km__more {
+  color: var(--bindy-muted);
+  font-size: 11px;
+}
+
+.bindy-km__foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  margin-top: 10px;
+  color: var(--bindy-muted);
+  font-size: 11px;
+}
+.bindy-km__legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.bindy-km__swatch {
+  display: inline-block;
+  flex: none;
+  width: 10px;
+  height: 10px;
+  box-sizing: border-box;
+  border-radius: 3px;
+}
+.bindy-km__swatch--user {
+  background-color: color-mix(in srgb, var(--bindy-accent) 55%, var(--bindy-bg-deep));
+}
+.bindy-km__swatch--bindy {
+  box-shadow: inset 0 0 0 1.5px var(--bindy-accent);
+}
+.bindy-km__swatch--browser {
+  background-color: color-mix(in srgb, var(--bindy-text) 30%, var(--bindy-bg-deep));
+}
+.bindy-km__swatch--text {
+  border: 1px dashed color-mix(in srgb, var(--bindy-text) 50%, transparent);
+}
+.bindy-km__swatch--takeover,
+.bindy-km__swatch--conflict {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background-color: var(--bindy-warn);
+}
+.bindy-km__swatch--conflict {
+  background-color: var(--bindy-danger);
 }

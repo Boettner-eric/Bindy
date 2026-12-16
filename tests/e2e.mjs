@@ -127,6 +127,33 @@ async function click(s, x, y) {
   for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 }, s);
   await sleep(300);
 }
+// Bindy's UI is in a closed shadow root, which DevTools can still read.
+// Elements whose class list has `cls`: [{ classes, text, attrs, backendNodeId }].
+async function ui(s, cls) {
+  await send("DOM.enable", {}, s);
+  const { root } = await send("DOM.getDocument", { depth: -1, pierce: true }, s);
+  const found = [];
+  const textOf = (n) => (n.nodeType === 3 ? n.nodeValue : [...(n.shadowRoots || []), ...(n.children || [])].map(textOf).join(""));
+  (function walk(n) {
+    const attrs = {};
+    for (let i = 0; i < (n.attributes || []).length; i += 2) attrs[n.attributes[i]] = n.attributes[i + 1];
+    const classes = (attrs.class || "").split(/\s+/);
+    if (classes.includes(cls)) found.push({ classes, text: textOf(n), attrs, backendNodeId: n.backendNodeId });
+    for (const c of [...(n.shadowRoots || []), ...(n.children || [])]) walk(c);
+  })(root);
+  return found;
+}
+async function clickNode(s, node) {
+  const { model } = await send("DOM.getBoxModel", { backendNodeId: node.backendNodeId }, s);
+  const [x1, y1, , , x3, y3] = model.border;
+  await click(s, (x1 + x3) / 2, (y1 + y3) / 2);
+}
+async function modifier(s, type, name, modifiers) {
+  const [code, vk] = { Control: ["ControlLeft", 17], Meta: ["MetaLeft", 91], Shift: ["ShiftLeft", 16], Alt: ["AltLeft", 18] }[name];
+  await send("Input.dispatchKeyEvent", { type, key: name, code, windowsVirtualKeyCode: vk, modifiers }, s);
+  await sleep(150);
+}
+
 async function shot(s, name) {
   const { data } = await send("Page.captureScreenshot", { format: "png" }, s);
   fs.writeFileSync(path.join(outDir, name), Buffer.from(data, "base64"));
@@ -436,6 +463,69 @@ try {
     check("Last used tab goes back", backTo === TOP, backTo);
 
     for (const b of [zoomBinding, pinBinding]) if (b) await evaluate(ext2, `chrome.runtime.sendMessage({ type: "bindy-store", op: "delete", id: ${JSON.stringify(b.id)} })`);
+
+    // The keyboard map, from the palette.
+    await blankTop();
+    await palette("keyboard map");
+    await sleep(300);
+    const mapKey = async (code) => (await ui(page, "bindy-km__key")).find((k) => k.attrs["data-code"] === code);
+    const mapOpen = async () => (await ui(page, "bindy-km")).length === 1;
+    const xKey = await mapKey("KeyX");
+    check("keyboard map: opens from the palette and shows this page's bindings", (await mapOpen()) && xKey?.classes.includes("bindy-km__key--user") && /top/.test(xKey.text), JSON.stringify(xKey));
+    await shot(page, "keymap.png");
+
+    await modifier(page, "rawKeyDown", "Control", 2);
+    const ctrlF = await mapKey("KeyF");
+    await shot(page, "keymap-ctrl.png");
+    await modifier(page, "keyUp", "Control", 0);
+    const plainF = await mapKey("KeyF");
+    check("holding ctrl shows the ctrl layer: the leader takes over a text-editing key",
+      /^Open the leader layer · Forward a character/.test(ctrlF?.attrs.title) && /leader/.test(ctrlF.text) && ctrlF.classes.includes("bindy-km__key--takeover") && !/leader/.test(plainF?.text),
+      `${ctrlF?.attrs.title} / ${plainF?.text}`);
+
+    await key(page, "f", 2);
+    const leaderB = await mapKey("KeyB");
+    await shot(page, "keymap-leader.png");
+    await key(page, "f", 2);
+    check("the leader key switches to the leader layer and back", leaderB?.attrs.title === "Bind a new shortcut" && leaderB.text === "bbind" && (await mapKey("KeyB"))?.text === "b", leaderB?.text);
+
+    // A second binding on x never runs; pressing x shows why, without clicking.
+    const clicksBefore = await evaluate(page, "topClicks");
+    const dup = seed("b_dup00001", "dup", "KeyX", "x", { type: "click", selector: "#tb" });
+    dup.created = Date.now();
+    await evaluate(ext2, `chrome.runtime.sendMessage({ type: "bindy-store", op: "put", binding: ${JSON.stringify(dup)} })`);
+    await sleep(400);
+    await key(page, "x");
+    const xConflict = await mapKey("KeyX");
+    const detail = (await ui(page, "bindy-km__detail"))[0]?.text || "";
+    check("a binding that never runs is marked, and keys go to the map, not the page",
+      xConflict?.classes.includes("bindy-km__key--conflict") && xConflict.classes.includes("bindy-km__key--selected") && /“dup” never runs: “top” comes first/.test(detail) && (await evaluate(page, "topClicks")) === clicksBefore,
+      detail);
+    await shot(page, "keymap-conflict.png");
+
+    // Change key moves it, then the map comes back on the new key.
+    const withButtons = (await ui(page, "bindy-km__entry")).filter((r) => r.text.includes("Change key"));
+    const changeBtn = (await ui(page, "bindy-km__btn"))[withButtons.findIndex((r) => r.text.startsWith("dup"))];
+    await clickNode(page, changeBtn);
+    await key(page, "q");
+    await sleep(500);
+    const moved = (await stored()).find((b) => b.id === "b_dup00001");
+    const qKey = await mapKey("KeyQ");
+    check("Change key in the map rebinds it and reopens the map on the new key",
+      moved?.hotkey.code === "KeyQ" && (await mapOpen()) && qKey?.classes.includes("bindy-km__key--selected") && /dup/.test(qKey.text) && !(await mapKey("KeyX")).classes.includes("bindy-km__key--conflict"),
+      `${moved?.hotkey.code} ${qKey?.text}`);
+
+    await key(page, "Escape");
+    await key(page, "x");
+    check("Escape closes the map; keys reach the page again", !(await mapOpen()) && (await evaluate(page, "topClicks")) === clicksBefore + 1);
+    await evaluate(ext2, `chrome.runtime.sendMessage({ type: "bindy-store", op: "delete", id: "b_dup00001" })`);
+
+    // Binding a key the browser uses warns first.
+    await palette("copy url", "Tab");
+    await key(page, "l", 4); // meta+l
+    const warning = (await ui(page, "bindy-directions"))[0]?.text || "";
+    await key(page, "Escape");
+    check("binding a browser shortcut warns first", /meta\+l\] is the browser's “Focus the address bar”/.test(warning), warning);
 
     // Auto click fires once when the element appears, despite later churn.
     const auto = await open(`http://${AUTO_SCOPE}`);

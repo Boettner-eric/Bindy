@@ -2,14 +2,18 @@
 // modal.js. Each returns when it's done; storage writes go to the worker.
 
 import { openWizard } from "./modal.js";
+import { browserKeys, platformOf } from "../core/browser-keys.js";
 import { COMMANDS } from "../core/commands.js";
 import { LEADER, originalDefault } from "../core/defaults.js";
 import { formatHotkey, hasMainModifier, sameHotkey } from "../core/hotkey.js";
+import { browserClash, browserClashText } from "../core/keymap.js";
 import { MODES, convertAction, convertibleTypes, makeBinding, modeOf } from "../core/schema.js";
 import { ALL_PAGES, pageUrlOf, siteScopeOf } from "../core/scope.js";
 import { deleteBinding, putBinding, resetDefault, setDefault } from "../core/storage.js";
 
 const ELEMENT_TYPES = ["click", "toggle", "autoClick"];
+
+const BROWSER_KEYS = browserKeys(platformOf(navigator));
 
 const NEW_TYPES = [
   { type: "click", label: "Click element" },
@@ -61,9 +65,11 @@ async function modeStep(w, current) {
 
 function describeConflicts(res) {
   if (!res?.ok) return res?.error ? `Not saved: ${res.error}` : "Not saved";
-  if (!res.conflicts?.length) return null;
-  const names = res.conflicts.map((c) => `"${c.name}"`).join(", ");
-  return `Saved · the same key also runs ${names}; the most specific page wins`;
+  const notes = [];
+  if (res.conflicts?.length) notes.push(`the same key also runs ${res.conflicts.map((c) => `"${c.name}"`).join(", ")}; the most specific page wins`);
+  const browser = res.binding && browserClash(res.binding.hotkey, res.binding.trigger, BROWSER_KEYS);
+  if (browser) notes.push(`[${formatHotkey(res.binding.hotkey)}] ${browserClashText(browser)}`);
+  return notes.length ? `Saved · ${notes.join(" · ")}` : null;
 }
 
 // ctx: { pickElement(text), activate(element), notify(text) }

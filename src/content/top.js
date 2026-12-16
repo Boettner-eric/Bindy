@@ -6,18 +6,20 @@ import { createBar, createDirections, createFocusTrap, hideDirections, renderBar
 import { editFlow, newBindingFlow } from "./flows.js";
 import { broadcastForwardAll, broadcastHotkeys, dispatchToIframe, findFrameElement, handleHelloAck, notifyIframesBindingMode, onWorkerMessage, sendToWorker } from "./frames.js";
 import { collectHintTargets, showHints } from "./hints.js";
+import { closeKeymap, isKeymapOpen, keymapLeader, openKeymap, refreshKeymap } from "./keymap.js";
 import { closeModal, isModalOpen } from "./modal.js";
 import { closePalette, isPaletteOpen, openPalette } from "./palette.js";
 import { activateElement, elementLabel, eventTarget, findInteractiveAncestor, getSelector, isTypingTarget, isVisible, safeQuery, shadowQuery } from "./selector.js";
 import { applyLayout, applyTheme } from "./theme.js";
 import { isFromBindyUi, mountUi, uiAccentColor } from "./ui.js";
-import { LEADER } from "../core/defaults.js";
+import { browserKeys, platformOf } from "../core/browser-keys.js";
 import { COMMANDS } from "../core/commands.js";
 import { formatHotkey, hotkeyFromEvent, hotkeyId, hotkeyMatches, isModifierKey, isPlainEscape } from "../core/hotkey.js";
+import { browserClash, browserClashText, buildKeyMap, compareBindings, isLeaderBinding } from "../core/keymap.js";
 import { actionLabel, makeBinding } from "../core/schema.js";
 import { ALL_PAGES } from "../core/scope.js";
-import { pageUrlOf, scopeSpecificity, scopesOverlap } from "../core/scope.js";
-import { bindingsForPage, getBarHidden, loadBindings, onBarHiddenChange, onBindingsChange, putBinding, toggleBarHidden } from "../core/storage.js";
+import { pageUrlOf, scopesOverlap } from "../core/scope.js";
+import { bindingsForPage, getBarHidden, loadBindings, onBarHiddenChange, onBindingsChange, putBinding, setDefault, toggleBarHidden } from "../core/storage.js";
 import { getLayout, getTheme, onLayoutChange, onThemeChange } from "../core/themes.js";
 
 // @font-face rules don't work inside shadow roots, so the font is declared on
@@ -33,7 +35,9 @@ function injectFontFace() {
   (document.head || document.documentElement).appendChild(fontStyle);
 }
 
-const isLeader = (b) => b.action.type === "builtin" && b.action.name === LEADER;
+const isLeader = isLeaderBinding;
+const PLATFORM = platformOf(navigator);
+const BROWSER_KEYS = browserKeys(PLATFORM);
 
 function initTopFrame() {
   let state = { bindings: [], defaults: [] };
@@ -66,6 +70,7 @@ function initTopFrame() {
     renderBar(bar, [...liveDefaults, ...pageBindings]);
     syncAutoObserver();
     broadcastHotkeys(forwardableHotkeys());
+    refreshKeymap();
   }
 
   // Ids of keys child frames should forward to us while the layer is shut:
@@ -81,20 +86,13 @@ function initTopFrame() {
     return !!leader && hotkeyMatches(leader.hotkey, e);
   }
 
-  // The binding a key press runs. In the layer, leader bindings come first,
-  // then direct ones on the same key; outside it only direct ones fire. Then
-  // user bindings beat built-ins, and the most specific scope wins.
+  // The binding a key press runs. Outside the layer only direct ones fire;
+  // the order is the keyboard map's (see compareBindings in core/keymap.js).
   function findBinding(e, inLayer) {
     const usable = [...pageBindings, ...liveDefaults].filter(
       (b) => !isLeader(b) && hotkeyMatches(b.hotkey, e) && (b.trigger === "direct" || inLayer),
     );
-    usable.sort(
-      (a, b) =>
-        (inLayer ? (b.trigger === "leader") - (a.trigger === "leader") : 0) ||
-        !!a.builtin - !!b.builtin ||
-        scopeSpecificity(b.scope) - scopeSpecificity(a.scope) ||
-        (a.created || 0) - (b.created || 0),
-    );
+    usable.sort(compareBindings(inLayer));
     return usable[0] || null;
   }
 
@@ -284,9 +282,11 @@ function initTopFrame() {
         const label = keyText(hotkey, trigger);
         if (isLeaderKey(e)) return say(`[${formatHotkey(hotkey)}] is the leader key · press another key`);
         const clash = clashesFor(hotkey, scope, trigger, exceptId);
-        if (clash.length && confirming !== hotkeyId(hotkey)) {
+        const browser = clash.length ? null : browserClash(hotkey, trigger, BROWSER_KEYS);
+        if ((clash.length || browser) && confirming !== hotkeyId(hotkey)) {
           confirming = hotkeyId(hotkey);
-          return say(`[${label}] already runs “${clash[0].name}” here · press it again to use it anyway, or another key`);
+          const what = clash.length ? `already runs “${clash[0].name}” here` : browserClashText(browser);
+          return say(`[${label}] ${what} · press it again to use it anyway, or another key`);
         }
         done({ hotkey, trigger });
       };
@@ -431,16 +431,21 @@ function initTopFrame() {
     tabRequest("bindy-split-tab", item, "split");
   }
 
+  // A new key for a binding, Bindy's own included. Resolves to it, or null.
+  async function changeKey(b) {
+    const key = await captureHotkey(b.name, { scope: b.scope, triggerFor: () => b.trigger, exceptId: b.id });
+    if (!key) return null;
+    const res = b.builtin ? await setDefault(b.action.name, { hotkey: key.hotkey }) : await putBinding({ ...b, hotkey: key.hotkey });
+    notify(res.ok ? `“${b.name}” is now [${keyText(key.hotkey, b.trigger)}]` : `Not saved: ${res.error}`);
+    return res.ok ? key.hotkey : null;
+  }
+
   async function bindPaletteItem(item) {
     if (flowRunning) return;
     flowRunning = true;
     try {
       if (item.binding) {
-        const b = item.binding;
-        const key = await captureHotkey(b.name, { scope: b.scope, triggerFor: () => b.trigger, exceptId: b.id });
-        if (!key) return;
-        const res = await putBinding({ ...b, hotkey: key.hotkey });
-        notify(res.ok ? `“${b.name}” is now [${keyText(key.hotkey, b.trigger)}]` : `Not saved: ${res.error}`);
+        await changeKey(item.binding);
         return;
       }
       // A command works on every page. A plain (or shift+) key goes behind
@@ -459,6 +464,40 @@ function initTopFrame() {
     } finally {
       flowRunning = false;
     }
+  }
+
+  // --- Keyboard map ---
+  // Every key on this page, layer by layer, from the command palette.
+
+  function keySlots() {
+    return buildKeyMap({ bindings: [...pageBindings, ...liveDefaults], browser: BROWSER_KEYS });
+  }
+
+  function openKeyboardMap(view) {
+    if (flowRunning || isModalOpen() || keyTrap) return;
+    setLayer(false);
+    openKeymap({
+      getSlots: keySlots,
+      leader: liveDefaults.find(isLeader)?.hotkey || null,
+      page: pageUrlOf(window.location),
+      platform: PLATFORM,
+      view,
+      onChangeKey: changeKeyFromMap,
+    });
+  }
+
+  // Change a key from the map, then come back to it showing the new key.
+  async function changeKeyFromMap(b) {
+    if (flowRunning) return;
+    flowRunning = true;
+    let hotkey = null;
+    try {
+      hotkey = await changeKey(b);
+    } finally {
+      flowRunning = false;
+    }
+    const layer = b.trigger === "leader" ? "leader" : "direct";
+    openKeyboardMap(hotkey ? { layer, mods: hotkey.mods, select: hotkey.code } : { layer, mods: b.hotkey.mods, select: b.hotkey.code });
   }
 
   // --- Click by hint ---
@@ -507,7 +546,7 @@ function initTopFrame() {
     syncForwarding();
   }
 
-  const ctx = { toggleBindingMode, editBindings, toggleBarHidden, openPalette: openCommandPalette, clickByHint, notify };
+  const ctx = { toggleBindingMode, editBindings, toggleBarHidden, openPalette: openCommandPalette, openKeyboardMap, clickByHint, notify };
 
   // --- Keys ---
 
@@ -548,7 +587,7 @@ function initTopFrame() {
       }
       return;
     }
-    if (isModalOpen()) return;
+    if (isModalOpen() || isKeymapOpen()) return;
     if (isPaletteOpen()) {
       // The palette handles its own keys; the leader closes it.
       if (isLeaderKey(e)) {
@@ -588,6 +627,7 @@ function initTopFrame() {
     setLayer(false);
     hintCancel?.();
     closePalette();
+    closeKeymap();
   });
 
   function mount() {
@@ -629,6 +669,7 @@ function initTopFrame() {
     // The browser-level leader shortcut (chrome.commands), via the worker.
     "bindy-leader": () => {
       if (isPaletteOpen()) return closePalette();
+      if (isKeymapOpen()) return keymapLeader();
       if (flowRunning || isModalOpen() || keyTrap) return;
       setLayer(!layerOpen);
     },

@@ -11,6 +11,7 @@ export const COMMANDS = [
   { name: "palette", label: "Command palette", group: "Bindy", hidden: true },
   { name: "toggleBindingMode", label: "Bind a new shortcut", group: "Bindy", keywords: "quick bind add create" },
   { name: "editBinding", label: "Edit bindings", group: "Bindy", keywords: "change delete rename" },
+  { name: "keyboardMap", label: "Show the keyboard map", group: "Bindy", keywords: "keys hotkeys shortcuts cheat sheet clashes conflicts help" },
   { name: "toggleBarHidden", label: "Show or hide the bar", group: "Bindy", keywords: "toggle bar" },
   { name: "openSettings", label: "Open settings", group: "Bindy", keywords: "options preferences" },
   { name: "changeTheme", label: "Change theme", group: "Bindy", keywords: "colour color dark" },

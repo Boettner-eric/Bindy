@@ -57,6 +57,11 @@ export function labelForCode(code) {
   return null;
 }
 
+// The code of the key that types `ch` on a US layout ("t" → "KeyT").
+export function codeForChar(ch) {
+  return Object.keys(PRINTABLE).find((code) => PRINTABLE[code][0] === ch) || null;
+}
+
 // A hotkey from a keyboard event.
 export function hotkeyFromEvent(e) {
   const mods = eventMods(e);
