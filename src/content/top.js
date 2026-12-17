@@ -69,16 +69,29 @@ function initTopFrame() {
     liveDefaults = state.defaults.filter((d) => d.enabled);
     renderBar(bar, [...liveDefaults, ...pageBindings]);
     syncAutoObserver();
-    broadcastHotkeys(forwardableHotkeys());
+    broadcastHotkeys(frameKeys());
     refreshKeymap();
   }
 
-  // Ids of keys child frames should forward to us while the layer is shut:
-  // direct bindings (the leader among them), plus Escape to cancel a pick.
-  // While the layer is open they forward every key.
-  function forwardableHotkeys() {
-    const live = [...liveDefaults, ...pageBindings].filter((b) => b.trigger === "direct");
-    return [...new Set([...live.map((b) => hotkeyId(b.hotkey)), "Escape"])];
+  // What child frames do with keys while the layer is shut. They forward
+  // `keys` to us: direct bindings (the leader among them), plus Escape to
+  // cancel a pick. Those in `swallow` are also kept from their own page, as
+  // this frame does: keys whose binding runs here, but not hint bindings,
+  // which let the key through, and not a lone Escape.
+  // While the layer is open they forward and keep every key.
+  function frameKeys() {
+    const groups = new Map();
+    for (const b of [...liveDefaults, ...pageBindings]) {
+      if (b.trigger !== "direct") continue;
+      const id = hotkeyId(b.hotkey);
+      groups.set(id, [...(groups.get(id) || []), b]);
+    }
+    const swallow = [];
+    for (const [id, group] of groups) {
+      const runs = group.find(isLeader) || group.sort(compareBindings(false))[0];
+      if (runs.action.type !== "hint") swallow.push(id);
+    }
+    return { keys: [...new Set([...groups.keys(), "Escape"])], swallow };
   }
 
   function isLeaderKey(e) {
@@ -645,7 +658,7 @@ function initTopFrame() {
   // Child frames reach us only through the service worker, never through
   // window messages, so a page or ad frame can't forge keys or picks.
   onWorkerMessage({
-    "bindy-get-keys": () => forwardableHotkeys(),
+    "bindy-get-keys": () => frameKeys(),
     "bindy-key": (msg) => {
       if (typeof msg.key !== "string") return;
       handleKeys({

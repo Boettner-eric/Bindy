@@ -46,13 +46,21 @@ export function initChildFrame() {
   const isDirectChild = window.parent === window.top;
   let picking = false;
   // Ids of hotkeys the top frame will act on (see hotkeyId). Other keys
-  // never leave this frame.
+  // never leave this frame. Those in `kept` don't reach this page either
+  // (see frameKeys in top.js).
   let hotkeys = new Set(["Escape"]);
+  let kept = new Set();
+  function setKeys(msg) {
+    if (!msg || !Array.isArray(msg.keys)) return;
+    hotkeys = new Set(msg.keys);
+    kept = new Set(Array.isArray(msg.swallow) ? msg.swallow : []);
+  }
   // While the top frame wants every key (its layer is open, or quick bind is
   // waiting for a letter), keys go to it instead of the page.
   let forwardAll = false;
 
   function handleBindClick(e) {
+    if (!e.isTrusted) return; // a script's click isn't the user's pick
     const target = findInteractiveAncestor(eventTarget(e));
     if (!target) return;
     e.preventDefault();
@@ -85,7 +93,7 @@ export function initChildFrame() {
       setPicking(msg.on === true);
     },
     "bindy-keys": (msg) => {
-      if (Array.isArray(msg.keys)) hotkeys = new Set(msg.keys);
+      setKeys(msg);
     },
     "bindy-forward-all": (msg) => {
       forwardAll = msg.on === true;
@@ -106,14 +114,21 @@ export function initChildFrame() {
   document.addEventListener(
     "keydown",
     (e) => {
-      if (isModifierKey(e.key)) return;
+      // Only keys the user pressed: a script in this frame, such as an ad,
+      // could otherwise make some up to run the top page's bindings.
+      if (!e.isTrusted || isModifierKey(e.key)) return;
       if (forwardAll) {
         e.preventDefault();
         e.stopPropagation();
       } else {
         // Plain typing stays in the field; chords like the leader still count.
         if (isTypingTarget(eventTarget(e)) && !e.ctrlKey && !e.metaKey && !e.altKey) return;
-        if (!eventIds(e).some((id) => hotkeys.has(id))) return;
+        const ids = eventIds(e);
+        if (!ids.some((id) => hotkeys.has(id))) return;
+        if (ids.some((id) => kept.has(id))) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
       }
       sendToWorker({
         type: "bindy-key",
@@ -130,9 +145,7 @@ export function initChildFrame() {
 
   // The top frame broadcasts hotkeys when they change; ask once in case it
   // loaded before this frame did.
-  sendToWorker({ type: "bindy-get-keys" }).then((keys) => {
-    if (Array.isArray(keys)) hotkeys = new Set(keys);
-  });
+  sendToWorker({ type: "bindy-get-keys" }).then(setKeys);
 }
 
 // --- Top frame ---
@@ -181,8 +194,8 @@ export function notifyIframesBindingMode(entering) {
   }
 }
 
-export function broadcastHotkeys(keys) {
-  sendToWorker({ type: "bindy-keys", keys });
+export function broadcastHotkeys({ keys, swallow }) {
+  sendToWorker({ type: "bindy-keys", keys, swallow });
 }
 
 export function broadcastForwardAll(on) {

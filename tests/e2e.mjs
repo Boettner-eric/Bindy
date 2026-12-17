@@ -53,7 +53,12 @@ let childPort;
 const childSrv = await serve(() => `<!doctype html><body style="margin:0;height:200px;background:#eef">
 <button id="ib" style="position:absolute;left:0;top:0;width:100px;height:40px" onclick="parent.postMessage({childClick:true},'*')">child</button>
 <input id="ci" style="position:absolute;left:0;top:60px">
-<script>addEventListener('message', e => { if (e.source !== window) parent.postMessage({childSaw: e.data}, '*'); });
+<script>addEventListener('message', e => {
+  // The test page asks this frame to make up a key press, as an ad could.
+  if (e.data && e.data.fireKey) return document.body.dispatchEvent(new KeyboardEvent('keydown', { key: e.data.fireKey, code: 'Key' + e.data.fireKey.toUpperCase(), bubbles: true }));
+  if (e.source !== window) parent.postMessage({childSaw: e.data}, '*');
+});
+addEventListener('keydown', e => { if (e.isTrusted) parent.postMessage({childKey: e.key}, '*'); });
 parent.postMessage({childReady:true}, '*');</script></body>`);
 childPort = childSrv.address().port;
 const topSrv = await serve(() => `<!doctype html><body style="margin:0;height:600px">
@@ -212,6 +217,17 @@ try {
   {
     const childSaw = await evaluate(page, `msgs.filter(m => m.data && m.data.childSaw).map(m => m.data.childSaw.type)`);
     check("iframe page saw only the token hello, nothing else", childSaw.every((t) => t === "bindy-hello"), childSaw.join(", ") || "nothing");
+    // x is bound and ran above; q isn't bound, so the frame's page gets it.
+    const childKeys = await evaluate(page, `msgs.filter(m => m.data && m.data.childKey).map(m => m.data.childKey)`);
+    check("a bound key pressed in the iframe doesn't also reach the iframe's page", !childKeys.includes("x") && childKeys.includes("q"), childKeys.join(", "));
+  }
+
+  // A script in the iframe makes up a bound key press.
+  {
+    const before = await evaluate(page, "topClicks");
+    await evaluate(page, `document.getElementById('f').contentWindow.postMessage({ fireKey: 'x' }, '*')`);
+    await sleep(600);
+    check("a key made up by a script in the iframe doesn't fire a binding", (await evaluate(page, "topClicks")) === before);
   }
 
   // S1: the page forges a dispatch into the iframe.
