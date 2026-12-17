@@ -456,7 +456,10 @@ try {
     for (const t of fresh) await send("Target.closeTarget", { targetId: t.targetId });
     // A background tab in the same window, then attach to it.
     await evaluate(ext2, `chrome.tabs.get(${pageTabId}).then((t) => chrome.tabs.create({ windowId: t.windowId, url: ${JSON.stringify(SECOND)}, active: false }))`);
-    await sleep(800);
+    // The palette finds it by title, so wait until it has one.
+    await evaluate(ext2, `(async () => { for (let i = 0; i < 50; i++) {
+      if ((await chrome.tabs.query({ url: ${JSON.stringify(SECOND)} }))[0]?.title === "Bindy second tab") return;
+      await new Promise((r) => setTimeout(r, 100)); } })()`);
     const secondTarget = (await send("Target.getTargets")).targetInfos.find((t) => t.type === "page" && t.url === SECOND);
     const { sessionId: second } = await send("Target.attachToTarget", { targetId: secondTarget.targetId, flatten: true });
     await send("Runtime.enable", {}, second);

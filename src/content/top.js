@@ -391,20 +391,14 @@ function initTopFrame() {
 
   const shortUrl = (url) => url.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "");
 
-  function paletteItems() {
+  // Split commands are listed only once the worker says the browser can
+  // split (Dia, for one, has its own split view but no API for it).
+  const isSplitCommand = (c) => c.group === "Split";
+
+  function commandItems(filter) {
     const live = [...pageBindings, ...liveDefaults];
     const keyOf = (name) => live.find((b) => b.action.type === "builtin" && b.action.name === name);
-    const bindings = pageBindings
-      .filter((b) => b.action.type !== "builtin" && b.action.type !== "hint")
-      .map((b) => ({
-        label: b.name || actionLabel(b.action),
-        group: "Binding",
-        hotkey: keyText(b.hotkey, b.trigger),
-        search: actionLabel(b.action),
-        bindable: true,
-        binding: b,
-      }));
-    const commands = COMMANDS.filter((c) => !c.hidden).map((c) => {
+    return COMMANDS.filter((c) => !c.hidden && filter(c)).map((c) => {
       const b = keyOf(c.name);
       return {
         label: c.label,
@@ -415,7 +409,20 @@ function initTopFrame() {
         command: c,
       };
     });
-    return [...bindings, ...commands];
+  }
+
+  function paletteItems() {
+    const bindings = pageBindings
+      .filter((b) => b.action.type !== "builtin" && b.action.type !== "hint")
+      .map((b) => ({
+        label: b.name || actionLabel(b.action),
+        group: "Binding",
+        hotkey: keyText(b.hotkey, b.trigger),
+        search: actionLabel(b.action),
+        bindable: true,
+        binding: b,
+      }));
+    return [...bindings, ...commandItems((c) => !isSplitCommand(c))];
   }
 
   function openCommandPalette() {
@@ -423,8 +430,14 @@ function initTopFrame() {
     setLayer(false);
     const palette = openPalette({ items: paletteItems(), onRun: runPaletteItem, onBind: bindPaletteItem, onSplit: splitPaletteItem });
     sendToWorker({ type: "bindy-list-tabs" }).then((res) => {
-      if (!Array.isArray(res?.tabs)) return;
-      palette.addItems(res.tabs.map((t) => ({ label: t.title, detail: shortUrl(t.url), group: "Tab", search: t.url, tab: t, splittable: res.canSplit })));
+      if (!Array.isArray(res?.tabs)) {
+        notify("Couldn't list the open tabs");
+        return;
+      }
+      palette.addItems([
+        ...(res.canSplit ? commandItems(isSplitCommand) : []),
+        ...res.tabs.map((t) => ({ label: t.title, detail: shortUrl(t.url), group: "Tab", search: t.url, tab: t, splittable: res.canSplit })),
+      ]);
     });
   }
 

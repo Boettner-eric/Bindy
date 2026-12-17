@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { COMMANDS, WORKER_COMMANDS, commandOf } from "../../src/core/commands.js";
 import { fuzzyMatch, rankItems } from "../../src/core/fuzzy.js";
 import { actionError, actionLabel } from "../../src/core/schema.js";
-import { createBrowserCommands, createRecentTabs, listTabs, nextZoom } from "../../src/worker/commands.js";
+import { createBrowserCommands, createRecentTabs, listTabs, nextZoom, switchToTab } from "../../src/worker/commands.js";
 
 test("every command has a unique name and is a valid action", () => {
   assert.equal(new Set(COMMANDS.map((c) => c.name)).size, COMMANDS.length);
@@ -57,6 +57,15 @@ function fakeChrome(tabs) {
     calls,
     tabs: {
       query: async (q) => tabs.filter((t) => q.windowId === undefined || t.windowId === q.windowId).sort((a, b) => a.index - b.index),
+      get: async (id) => {
+        const t = tabs.find((x) => x.id === id);
+        if (!t) throw new Error("No tab with id: " + id);
+        return t;
+      },
+      highlight: async ({ windowId, tabs: index }) => {
+        calls.push(["highlight", windowId, index]);
+        if (!tabs.some((t) => t.windowId === windowId && t.index === index)) throw new Error("No tab at index: " + index);
+      },
       update: async (id, props) => {
         calls.push(["update", id, props]);
         const t = tabs.find((x) => x.id === id);
@@ -87,7 +96,14 @@ test("tab commands", async () => {
 
   await run.nextTab(tabs[4]);
   await run.previousTab(tabs[0]);
-  assert.deepEqual(api.calls.splice(0), [["update", 1, { active: true }], ["update", 5, { active: true }]], "cycling wraps both ways");
+  assert.deepEqual(api.calls.splice(0), [["highlight", 1, 0], ["highlight", 1, 4]], "cycling wraps both ways");
+
+  // Where highlight fails, update switches instead.
+  const highlight = api.tabs.highlight;
+  api.tabs.highlight = async () => { throw new Error("not here"); };
+  await run.lastTab(tabs[0]);
+  assert.deepEqual(api.calls.splice(0), [["update", 5, { active: true }]]);
+  api.tabs.highlight = highlight;
 
   await run.moveTabLeft(tabs[0]);
   await run.moveTabRight(tabs[4]);
@@ -123,10 +139,17 @@ test("last used tab", async () => {
   await recent.activated(1, 3);
   await recent.activated(1, 1);
   await run.recentTab(tabs[0]);
-  assert.deepEqual(api.calls.splice(0), [["update", 3, { active: true }]]);
+  assert.deepEqual(api.calls.splice(0), [["highlight", 1, 2]]);
   await recent.activated(1, 99); // since closed
   await run.recentTab(tabs[0]);
-  assert.deepEqual(api.calls.splice(0), [["update", 99, { active: true }]], "a closed tab is skipped quietly");
+  assert.deepEqual(api.calls.splice(0), [], "a closed tab is skipped quietly");
+});
+
+test("switching to a tab from the list also focuses its window", async () => {
+  const tabs = [tab(1, 0), tab(2, 1), tab(3, 0, { windowId: 2 })];
+  const api = fakeChrome(tabs);
+  await switchToTab(api, 3);
+  assert.deepEqual(api.calls.splice(0), [["highlight", 2, 0], ["window", 2, { focused: true }]]);
 });
 
 test("the tab list leaves out the asking tab and the other kind of window", async () => {
@@ -195,6 +218,7 @@ test("split view: the other tab is moved beside this one, then split", async () 
   const run = createBrowserCommands(api, createRecentTabs(api));
   await run.splitOtherSide({ id: 2 });
   await run.unsplit({ id: 2 });
+  // This fake has no highlight, so switching falls back to update.
   assert.deepEqual(api.calls.splice(0), [["update", 9, { active: true }], ["unsplit", 8]]);
   await assert.rejects(run.unsplit({ id: 2 }), /isn't in a split/);
   await run.splitNewTab({ id: 2 });

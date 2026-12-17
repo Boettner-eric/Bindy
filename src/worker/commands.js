@@ -65,9 +65,24 @@ async function splitOf(api, tabRef) {
   return tab;
 }
 
+// Switch to a tab. Dia accepts tabs.update({ active: true }) from an
+// extension but doesn't switch; it does follow tabs.highlight, which Chrome
+// treats the same way. update stays as the fallback.
+export async function activateTab(api, tab) {
+  if (typeof api.tabs.highlight === "function") {
+    try {
+      await api.tabs.highlight({ windowId: tab.windowId, tabs: tab.index });
+      return;
+    } catch {
+      // Try update instead.
+    }
+  }
+  await api.tabs.update(tab.id, { active: true });
+}
+
 export function createBrowserCommands(api, recent) {
   const tabsIn = (windowId) => api.tabs.query({ windowId });
-  const activate = (tab) => (tab ? api.tabs.update(tab.id, { active: true }) : undefined);
+  const activate = (tab) => (tab ? activateTab(api, tab) : undefined);
   const removeAll = (tabs) => (tabs.length ? api.tabs.remove(tabs.map((t) => t.id)) : undefined);
 
   async function cycle(tab, step) {
@@ -108,11 +123,13 @@ export function createBrowserCommands(api, recent) {
     async recentTab(tab) {
       const id = await recent.previous(tab.windowId, tab.id);
       if (id === null) return;
+      let other;
       try {
-        await api.tabs.update(id, { active: true });
+        other = await api.tabs.get(id);
       } catch {
-        // Closed since; nothing to go back to.
+        return; // closed since; nothing to go back to
       }
+      await activateTab(api, other);
     },
     firstTab: async (tab) => activate((await tabsIn(tab.windowId))[0]),
     lastTab: async (tab) => activate((await tabsIn(tab.windowId)).at(-1)),
@@ -187,6 +204,7 @@ export async function listTabs(api, sender) {
 }
 
 export async function switchToTab(api, tabId) {
-  const tab = await api.tabs.update(tabId, { active: true });
+  const tab = await api.tabs.get(tabId);
+  await activateTab(api, tab);
   await api.windows.update(tab.windowId, { focused: true });
 }
